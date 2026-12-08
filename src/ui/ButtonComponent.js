@@ -6,6 +6,7 @@ export class ButtonComponent extends UIComponent {
   constructor(...args) {
     super(...args);
     this.busy = false;
+    this.failed = false;
   }
 
   render() {
@@ -22,11 +23,14 @@ export class ButtonComponent extends UIComponent {
     return html`<button type="button"
       class=${matrix ? `mh-action mh-matrix-button ${this.presentation.rectangle ? 'mh-matrix-button--rect' : ''}` : 'mh-action mh-layout-button'}
       style=${this.styles(styles)} ${ref(this.attachRoot)}
+      data-variant=${item.variant || 'default'} data-state=${this.busy ? 'loading' : this.failed ? 'error' : 'idle'}
+      title=${!actionable ? 'No action configured' : ''}
       ?disabled=${this.busy || !actionable} aria-busy=${this.busy ? 'true' : 'false'}
       @click=${() => this.runCommands(item.onclick)}
       @contextmenu=${event => {
         if (item.onrightclick?.length) { event.preventDefault(); this.runCommands(item.onrightclick); }
       }}>
+      ${this.busy ? html`<span class="mh-spinner" aria-hidden="true"></span>` : nothing}
       ${matrix && icon ? (iconIsUrl
         ? html`<img class="mh-matrix-icon mh-matrix-icon-img" src=${icon} alt="">`
         : html`<span class="mh-matrix-icon">${icon}</span>`) : nothing}
@@ -37,14 +41,18 @@ export class ButtonComponent extends UIComponent {
   async runCommands(commands) {
     if (!commands?.length || this.busy) return;
     this.busy = true;
+    this.failed = false;
     this.requestUpdate();
+    const label = this.text(this.item.label ?? 'Action');
+    const feedback = this.services.beginAction?.(label);
     try {
       await this.services.handleButtonClick(commands, this.page, this.services.globalVariables,
         null, this.page._pageIndex ?? 0);
       // State writes are already persisted by the executor. A button does not
       // change the project definition and must not serialize it on each click.
       await this.services.broadcastConfigUpdated();
-    } catch (error) { this.handleError('Button', error); }
+      feedback?.success();
+    } catch (error) { this.failed = true; this.handleError(label, error); }
     finally { this.busy = false; this.requestUpdate(); }
   }
 

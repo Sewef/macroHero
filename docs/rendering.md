@@ -7,7 +7,9 @@ Shadow DOM.
 ## Rendering and lifecycle
 
 - `src/ui.js` mounts navigation and the active page, using keyed `repeat` lists.
-  Reloading values retains the existing controls and their focus.
+  Reloading values retains the existing controls and their focus. Each page keeps
+  its scroll position; the header and horizontally scrolling tabs stay accessible.
+  Runtime and Studio tabs share arrow-key, Home and End navigation.
 - `ComponentRegistry` maps configuration types to controllers. Checkboxes and
   toggles share a native-label controller; buttons and matrix buttons share an
   action controller.
@@ -20,7 +22,14 @@ Shadow DOM.
   fields. Local and remote dependents resolve through one cross-page graph.
   Counters write immediately and debounce their completion work.
 - `tooltips.js` owns tooltip listeners and the shared Lit-rendered tooltip.
+  Tooltips support pointer and keyboard focus, with Escape to dismiss them.
   `richContent.js` sanitizes Markdown/HTML for both tooltips and text blocks.
+
+Computed values publish loading, ready and error statuses through the store.
+Value fields distinguish missing data from errors and valid zero/false values.
+`feedback.js` reports action and refresh progress/results, with persistent,
+dismissible errors. Buttons accept an optional `variant`: `default`, `primary`
+or `danger`. Empty pages and projects offer guidance to the settings editor.
 
 Text controls keep drafts during label updates. Async display results are ignored
 when stale or disposed. Component cleanup cancels pending field timers and removes
@@ -34,6 +43,21 @@ content. Shared shells, field labels and action states use common classes. Stack
 variants are selected by CSS parent context rather than controller flags. Only
 configuration-dependent values (colors, columns, sizes) remain as CSS custom
 properties in templates; tooltip positions depend on the viewport.
+
+`tokens.css` supplies the type scale, spacing and interaction sizes to both the
+runtime and Studio. Runtime pages retain compact spacing: rows share the available
+width on one line, and matrices respect their configured column count. Controls
+shrink within those columns while labels wrap and focus/disabled states remain
+visible. `studio.css` adjusts the editor layout for
+smaller windows, moving the inspector below the workspace when needed.
+Standard fields are 28px tall and actions start at 30px, growing for multiline
+labels. Value placeholders reserve the same line height as resolved values,
+including inside stacks, so loading and refreshes do not move surrounding content.
+
+Studio associates labels with native fields and code editors. Field errors appear
+beside the affected control. Its status distinguishes pending field edits, unsaved
+project changes and saved changes. Valid variable/event drafts are applied when
+navigating away or saving the project; invalid drafts keep the affected field open.
 
 ## Verification
 
@@ -51,3 +75,6 @@ outside the repository. Its screenshot is `test-results/xalithra-lit.png`.
 The suite checks focus, keyboard controls, persistence, scoped dependencies,
 async results, teardown, compact layouts and light/dark themes. It does not
 validate a connection to a live Owlbear room or a real Google spreadsheet.
+Studio tests also cover inline validation, JSON errors, pending drafts, saving,
+keyboard tabs and responsive layouts. Editor screenshots are written to
+`test-results/studio-{1240,768,320}.png`.

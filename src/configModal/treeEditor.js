@@ -1,7 +1,7 @@
 /**
  * Visual page builder for MacroHero configs.
  *
- * This editor intentionally edits the canonical v2 shape:
+ * This editor intentionally edits the canonical v3 shape:
  * - state: mutable persisted inputs
  * - computed: derived expressions
  * - layout: UI components
@@ -11,11 +11,14 @@
 
 import { addTrackedListener, dedentCommandList } from './utils.js';
 import { normalizePageId } from '../configSchema.js';
+import { getStateDefault } from '../variableScope.js';
 import { deepClone } from '../utils.js';
 import { enhanceCodeEditors } from './codeEditors.js';
 import { parseMd } from '../ui/markdownUtils.js';
+import { enhanceForm, setFieldError, clearFormErrors } from './formFeedback.js';
 import { renameRuntimeStatePageScope } from '../storage.js';
 
+let _inspectorDirty = false;
 let _config = null;
 let _selectedPageIndex = null;
 let _onConfigChange = null;
@@ -44,6 +47,7 @@ const READ_BIND_TYPES = new Set(['value']);
 const CONTAINER_TYPES = new Set(['row', 'stack', 'matrix']);
 
 export function initEditor(config, onChange) {
+  _setInspectorDirty(false);
   _config = config;
   _onConfigChange = onChange;
   _ensureConfigShape();
@@ -72,6 +76,7 @@ export function initEditor(config, onChange) {
 }
 
 export function rerenderEditor(config) {
+  _setInspectorDirty(false);
   _config = config;
   _ensureConfigShape();
   _resetHistory();
@@ -97,6 +102,7 @@ export function rerenderEditor(config) {
 }
 
 export function buildConfigFromEditor() {
+  if (!applyPendingInspectorChanges()) throw new Error('Correct the highlighted fields before continuing.');
   _syncGlobalFields();
   return {
     schemaVersion: _config.schemaVersion,
@@ -412,6 +418,7 @@ function _renderGlobalVariables() {
 }
 
 function _showProjectSettings() {
+  if (!applyPendingInspectorChanges()) return;
   _activeWorkspace = 'project';
   _selection = { kind: 'project' };
   renderSidebar();
@@ -458,9 +465,11 @@ function _showProjectSettings() {
       _notify();
     });
   });
+  enhanceForm(document.getElementById('configForm'));
 }
 
 function _showGlobalVariablesWorkspace() {
+  if (!applyPendingInspectorChanges()) return;
   _activeWorkspace = 'variables';
   if (_selection.kind !== 'variable' || _selection.owner !== 'global') {
     _selection = { kind: 'variables' };
@@ -527,6 +536,7 @@ function _showGlobalVariablesWorkspace() {
       <small>Its value, limits, or expression will appear here.</small>
     </div>`;
   }
+  enhanceForm(document.getElementById('configForm'));
 }
 
 function _renderPageList() {
@@ -602,6 +612,7 @@ function _renderPageList() {
 }
 
 function _selectPage(index) {
+  if (!applyPendingInspectorChanges()) return;
   _activeWorkspace = 'screen-layout';
   _selectedPageIndex = index;
   _selection = { kind: 'page' };
@@ -610,6 +621,7 @@ function _selectPage(index) {
 }
 
 function _selectPageVariables(index) {
+  if (!applyPendingInspectorChanges()) return;
   _activeWorkspace = 'screen-variables';
   _selectedPageIndex = index;
   _selection = { kind: 'page-variables' };
@@ -618,6 +630,7 @@ function _selectPageVariables(index) {
 }
 
 function _selectPageHooks(index) {
+  if (!applyPendingInspectorChanges()) return;
   _activeWorkspace = 'page-hooks';
   _selectedPageIndex = index;
   _selection = { kind: 'page-hooks' };
@@ -705,6 +718,7 @@ export function renderPagePanel(pageIndex) {
   _renderPreview(pageIndex);
   _renderBuilder(pageIndex);
   _renderPropertyPanel();
+  enhanceForm(document.getElementById('configForm'));
 }
 
 function renderPageVariablesPanel(pageIndex) {
@@ -769,6 +783,7 @@ function renderPageVariablesPanel(pageIndex) {
       <small>Its value, limits, or expression will appear here.</small>
     </div>`;
   }
+  enhanceForm(document.getElementById('configForm'));
 }
 
 function renderPageHooksPanel(pageIndex) {
@@ -839,6 +854,7 @@ function renderPageHooksPanel(pageIndex) {
     </div>`;
   }
   _updateValidationUI();
+  enhanceForm(document.getElementById('configForm'));
 }
 
 function _renderHookRow(pageIndex, hook, hookIndex) {
@@ -1518,25 +1534,44 @@ function _findPathByReference(items, target, basePath = []) {
   return null;
 }
 
+function _setInspectorDirty(dirty) {
+  _inspectorDirty = dirty;
+  document.dispatchEvent(new CustomEvent('macrohero:inspector-draft', { detail: { dirty } }));
+}
+
+export function applyPendingInspectorChanges() {
+  if (!_inspectorDirty) return true;
+  if (_selection.kind === 'variable') return Boolean(_saveVariableFromInspector());
+  if (_selection.kind === 'hook') return Boolean(_saveHookFromInspector());
+  _setInspectorDirty(false);
+  return true;
+}
+
 function _renderPropertyPanel() {
   const panel = document.getElementById('propertyPanel');
   if (!panel) return;
+  panel.oninput = () => {
+    if (['variable', 'hook'].includes(_selection.kind)) _setInspectorDirty(true);
+  };
   if (_selection.kind === 'hook') {
     panel.innerHTML = _renderHookInspector();
     _attachHookInspector();
     enhanceCodeEditors(panel, { variables: _scriptCompletionVariables() });
+    enhanceForm(panel);
     return;
   }
   if (_selection.kind === 'variable') {
     panel.innerHTML = _renderVariableInspector();
     _attachVariableInspector();
     enhanceCodeEditors(panel, { variables: _scriptCompletionVariables() });
+    enhanceForm(panel);
     return;
   }
   if (_selection.kind === 'element') {
     panel.innerHTML = _renderElementInspector();
     _attachElementInspector();
     enhanceCodeEditors(panel, { variables: _scriptCompletionVariables() });
+    enhanceForm(panel);
     return;
   }
   panel.innerHTML = _renderPageInspector();
@@ -1588,6 +1623,7 @@ function _renderHookInspector() {
 
 function _attachHookInspector() {
   document.getElementById('cancelHookInspector').onclick = () => {
+    _setInspectorDirty(false);
     _selection = { kind: 'page-hooks' };
     renderPageHooksPanel(_selectedPageIndex);
   };
@@ -1602,23 +1638,22 @@ function _saveHookFromInspector() {
   const id = document.getElementById('hookIdInput').value.trim();
   const watch = document.getElementById('hookWatchInput').value.trim();
   if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(id)) {
-    alert('Event ID must be a valid JavaScript identifier.');
-    return;
+    return setFieldError('hookIdInput', 'Event ID must be a valid JavaScript identifier.');
   }
   if (page.hooks.some((hook, index) => hook?.id === id && index !== hookIndex)) {
-    alert(`Event ID "${id}" already exists on this page.`);
-    return;
+    return setFieldError('hookIdInput', `Event ID "${id}" already exists on this page.`);
   }
   if (!watch) {
-    alert('Watch expression is required.');
-    return;
+    return setFieldError('hookWatchInput', 'Watch expression is required.');
   }
+  const commands = document.getElementById('hookCommandsInput').value.split('\n').filter(line => line.trim());
+  if (!commands.length) return setFieldError('hookCommandsInput', 'Add at least one command.');
   const hook = {
     id,
     label: document.getElementById('hookLabelInput').value.trim() || id,
     enabled: document.getElementById('hookEnabledInput').checked,
     watch,
-    commands: document.getElementById('hookCommandsInput').value.split('\n').filter(line => line.trim()),
+    commands,
   };
   const condition = document.getElementById('hookConditionInput').value.trim();
   if (condition) hook.condition = condition;
@@ -1626,9 +1661,11 @@ function _saveHookFromInspector() {
   const nextIndex = hookIndex === null || hookIndex === undefined ? page.hooks.length : hookIndex;
   page.hooks[nextIndex] = hook;
   _selection = { kind: 'hook', pageIndex, hookIndex: nextIndex };
+  _setInspectorDirty(false);
   _notify();
   renderSidebar();
   renderPageHooksPanel(pageIndex);
+  return true;
 }
 
 function _uniqueHookId(page, base = 'event') {
@@ -1661,13 +1698,13 @@ function _renderVariableInspector() {
       <div class="input-group"><label>Name</label><input id="varNameInput" type="text" value="${_attr(name || '')}" /></div>
       <div class="input-group"><label>Expression</label><textarea id="varExpressionInput" class="inspector-expression" data-editor-lang="javascript">${_esc(expr)}</textarea></div>
       <div class="row-2">
-        <div class="input-group"><label>Min</label><input id="varMinInput" type="number" value="${_attr(entry?.min ?? '')}" /></div>
-        <div class="input-group"><label>Max</label><input id="varMaxInput" type="number" value="${_attr(entry?.max ?? '')}" /></div>
+        <div class="input-group"><label>Min</label><input id="varMinInput" type="number" step="any" value="${_attr(entry?.min ?? '')}" /></div>
+        <div class="input-group"><label>Max</label><input id="varMaxInput" type="number" step="any" value="${_attr(entry?.max ?? '')}" /></div>
       </div>
       ${referencesHtml}`;
   }
 
-  const defaultValue = entry && typeof entry === 'object' && 'default' in entry ? entry.default : null;
+  const defaultValue = isNew ? null : getStateDefault(scope, name);
   return `<div class="property-header">
       <span class="section-title">${_esc(title)}</span>
       <div class="property-header-actions">
@@ -1679,14 +1716,15 @@ function _renderVariableInspector() {
     <div class="input-group"><label>Name</label><input id="varNameInput" type="text" value="${_attr(name || '')}" /></div>
     <div class="input-group"><label>Default Value (JSON or text)</label><input id="varDefaultInput" type="text" value="${_attr(_formatValueForInput(defaultValue))}" /></div>
     <div class="row-2">
-      <div class="input-group"><label>Min</label><input id="varMinInput" type="number" value="${_attr(entry?.min ?? '')}" /></div>
-      <div class="input-group"><label>Max</label><input id="varMaxInput" type="number" value="${_attr(entry?.max ?? '')}" /></div>
+      <div class="input-group"><label>Min</label><input id="varMinInput" type="number" step="any" value="${_attr(entry?.min ?? '')}" /></div>
+      <div class="input-group"><label>Max</label><input id="varMaxInput" type="number" step="any" value="${_attr(entry?.max ?? '')}" /></div>
     </div>
     ${referencesHtml}`;
 }
 
 function _attachVariableInspector() {
   document.getElementById('cancelInspector').onclick = () => {
+    _setInspectorDirty(false);
     const wasGlobal = _selection.owner === 'global';
     if (wasGlobal) {
       _selection = { kind: 'variables' };
@@ -1814,7 +1852,7 @@ function _elementFields(type, e) {
   switch ((type || '').toLowerCase()) {
     case 'button':
       return `
-        ${_textInput('Label', 'label', e.label)}
+        ${_textInput('Label', 'label', e.label)}${_selectInput('Appearance', 'variant', e.variant || 'default', [['default', 'Normal'], ['primary', 'Primary'], ['danger', 'Destructive']])}
         ${_colorInput('Color', 'color', e.color)}
         ${_commandInput('onclick', 'onclick', e.onclick)}
         ${_commandInput('onrightclick', 'onrightclick', e.onrightclick)}`;
@@ -1842,7 +1880,7 @@ function _elementFields(type, e) {
     case 'matrix':
       return `${_numberInput('Columns', 'columns', e.columns ?? 4)}${_selectInput('Button shape', 'buttonShape', e.buttonShape || 'square', [['square', 'Square'], ['rectangle', 'Rectangle']])}${_checkboxInput('Border', 'border', e.border)}${_colorInput('Color', 'color', e.color)}`;
     case 'matrixbutton':
-      return `${_textInput('Label', 'label', e.label)}${_textInput('Icon', 'icon', e.icon)}${_colorInput('Color', 'color', e.color)}${_colorInput('Border color', 'borderColor', e.borderColor)}${_commandInput('onclick', 'onclick', e.onclick)}${_commandInput('onrightclick', 'onrightclick', e.onrightclick)}`;
+      return `${_textInput('Label', 'label', e.label)}${_selectInput('Appearance', 'variant', e.variant || 'default', [['default', 'Normal'], ['primary', 'Primary'], ['danger', 'Destructive']])}${_textInput('Icon', 'icon', e.icon)}${_colorInput('Color', 'color', e.color)}${_colorInput('Border color', 'borderColor', e.borderColor)}${_commandInput('onclick', 'onclick', e.onclick)}${_commandInput('onrightclick', 'onrightclick', e.onrightclick)}`;
     default:
       return `<p class="property-help">Unknown element type: ${_esc(type)}</p>`;
   }
@@ -1945,6 +1983,7 @@ function _writeElementProp(element, input) {
 }
 
 function _selectElement(path) {
+  if (!applyPendingInspectorChanges()) return;
   _selection = { kind: 'element', path };
   _renderPreview(_selectedPageIndex);
   _renderBuilder(_selectedPageIndex);
@@ -1967,6 +2006,7 @@ function _focusElementPath(pageIndex, path) {
 }
 
 function _selectVariable(owner, varKind, name) {
+  if (!applyPendingInspectorChanges()) return;
   _selection = { kind: 'variable', owner, varKind, name };
   if (owner === 'global') {
     _showGlobalVariablesWorkspace();
@@ -1979,6 +2019,7 @@ function _selectVariable(owner, varKind, name) {
 }
 
 function _selectHook(pageIndex, hookIndex) {
+  if (!applyPendingInspectorChanges()) return;
   _selectedPageIndex = pageIndex;
   _activeWorkspace = 'page-hooks';
   _selection = { kind: 'hook', pageIndex, hookIndex };
@@ -2000,19 +2041,29 @@ function _deleteHook(pageIndex, hookIndex) {
 function _saveVariableFromInspector() {
   const { owner, varKind, name } = _selection;
   const scope = _getScope(owner);
+  clearFormErrors(document.getElementById('propertyPanel'));
   const nextName = document.getElementById('varNameInput').value.trim();
   if (!nextName) {
-    alert('Variable name is required.');
-    return;
+    return setFieldError('varNameInput', 'Variable name is required.');
   }
   if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(nextName)) {
-    alert('Variable names must be valid JavaScript identifiers (letters, digits, _ or $, and cannot start with a digit).');
-    return;
+    return setFieldError('varNameInput', 'Use letters, digits, _ or $, and start with a letter, _ or $.');
   }
   if (nextName !== name && (Object.prototype.hasOwnProperty.call(scope.state || {}, nextName) || Object.prototype.hasOwnProperty.call(scope.computed || {}, nextName))) {
-    alert(`Variable "${nextName}" already exists.`);
-    return;
+    return setFieldError('varNameInput', `Variable "${nextName}" already exists.`);
   }
+
+  const limits = {};
+  for (const [key, id] of [['min', 'varMinInput'], ['max', 'varMaxInput']]) {
+    const input = document.getElementById(id);
+    if (input.validity.badInput || input.validity.typeMismatch) return setFieldError(input, 'Enter a valid number.');
+    if (input.value !== '') limits[key] = Number(input.value);
+  }
+  if (limits.min !== undefined && limits.max !== undefined && limits.min > limits.max) {
+    return setFieldError('varMaxInput', 'Maximum must be greater than or equal to minimum.');
+  }
+  const expression = document.getElementById('varExpressionInput')?.value.trim();
+  if (varKind === 'computed' && !expression) return setFieldError('varExpressionInput', 'Expression is required.');
 
   if (name && name !== nextName) {
     _renameVariableReferences(owner, name, nextName);
@@ -2021,11 +2072,7 @@ function _saveVariableFromInspector() {
   if (!scope[varKind]) scope[varKind] = {};
 
   if (varKind === 'computed') {
-    const expr = document.getElementById('varExpressionInput').value.trim();
-    if (!expr) {
-      alert('Expression is required.');
-      return;
-    }
+    const expr = expression;
     const entry = { eval: expr };
     _assignOptionalNumber(entry, 'min', 'varMinInput');
     _assignOptionalNumber(entry, 'max', 'varMaxInput');
@@ -2038,10 +2085,12 @@ function _saveVariableFromInspector() {
   }
 
   _selection = { kind: 'variable', owner, varKind, name: nextName };
+  _setInspectorDirty(false);
   _notify();
   renderSidebar();
   if (owner === 'global') _showGlobalVariablesWorkspace();
   else if (_selectedPageIndex !== null) renderPageVariablesPanel(_selectedPageIndex);
+  return true;
 }
 
 function _deleteVariable(owner, kind, name) {
@@ -2773,6 +2822,12 @@ function _collectVariableCycleIssues() {
 function _updateValidationUI(precomputedIssues = null) {
   const issues = precomputedIssues || _collectProjectIssues();
   _latestProjectIssues = issues;
+  const binding = document.querySelector('#propertyPanel [data-prop="var"]');
+  if (binding && _selection.kind === 'element') {
+    clearFormErrors(binding.closest('.input-group'));
+    const issue = issues.find(issue => issue.pageIndex === _selectedPageIndex && Array.isArray(issue.path) && _samePath(issue.path, _selection.path));
+    if (issue) setFieldError(binding, issue.message, false);
+  }
   const status = document.getElementById('studioValidationStatus');
   if (status) {
     status.textContent = issues.length ? `${issues.length} project issue${issues.length === 1 ? '' : 's'}` : 'Project valid';

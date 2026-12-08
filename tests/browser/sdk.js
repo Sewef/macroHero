@@ -6,6 +6,8 @@ const OBR = {
   room: { id: 'test-room', getMetadata: async () => ({}) },
   broadcast: { sendMessage: noop, onMessage: () => () => {} },
   notification: { show: noop },
+  theme: { getTheme: async () => ({ mode: 'DARK' }), onChange: () => () => {} },
+  modal: { close: async () => { window.modalClosed = true; } },
   scene: { isReady: async () => true, items: { getItems: async () => [], updateItems: noop } },
 };
 export default OBR;

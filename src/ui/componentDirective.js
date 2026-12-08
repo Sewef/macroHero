@@ -16,8 +16,8 @@ function subscribeBindings(dependencies, callback) {
   }
   if (!eventUnsubscribers.length) {
     let globalValues = { ...variableStore.globalVariablesResolved };
-    const changed = (name, value, pageIndex) => {
-      if (pageIndex == null) globalValues[name] = value;
+    const changed = (name, value, pageIndex, statusOnly = false) => {
+      if (pageIndex == null && !statusOnly) globalValues[name] = value;
       const scope = pageIndex == null ? 'Global'
         : (variableStore.config?.pages?.[pageIndex]?.id || `page_${pageIndex + 1}`);
       const callbacks = new Set([
@@ -25,9 +25,10 @@ function subscribeBindings(dependencies, callback) {
         ...(listenersByDependency.get(`${scope}.*`) || []),
         ...(pageIndex == null ? [] : (listenersByDependency.get('Pages.*') || [])),
       ]);
-      callbacks.forEach(callback => callback(name, value, pageIndex));
+      callbacks.forEach(callback => callback(name, value, pageIndex, statusOnly));
     };
     eventUnsubscribers = [eventBus.on('store:variableResolved', changed)];
+    eventUnsubscribers.push(eventBus.on('store:variableStatusChanged', (name, status, index) => changed(name, status, index, true)));
     eventUnsubscribers.push(eventBus.on('store:globalVariablesResolved', values => {
       const previous = globalValues;
       globalValues = { ...values };
@@ -78,10 +79,12 @@ class ComponentDirective extends AsyncDirective {
 
   subscribe() {
     if (this.unsubscribers.length || !this.component) return;
-    const changed = (name, value, pageIndex) => {
+    const changed = (name, value, pageIndex, statusOnly) => {
       const component = this.component;
-      component.variableChanged?.(name, value, pageIndex);
-      component.invalidateText();
+      if (!statusOnly) {
+        component.variableChanged?.(name, value, pageIndex);
+        component.invalidateText();
+      }
       this.schedule();
     };
     this.unsubscribers = [subscribeBindings(this.dependencies, changed)];

@@ -29,3 +29,5 @@ window.harness = {
     return config;
   },
 };
+document.getElementById('reloadBtn').onclick = reloadCurrentPage;
+document.getElementById('configBtn').onclick = () => { window.settingsOpened = true; };

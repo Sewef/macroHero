@@ -25,6 +25,7 @@ class VariableStore {
     
     // Metadata
     this.modifiedVariables = new Set(); // Track which variables were modified
+    this.variableStatuses = new Map();
   }
 
   /**
@@ -36,6 +37,7 @@ class VariableStore {
     this.pageVariablesResolved = (config.pages || []).map(page => getScopeValues(page));
     this.currentPageIndex = null;
     this.modifiedVariables.clear();
+    this.variableStatuses.clear();
     logger.log("Config initialized");
     eventBus.emit('store:configChanged', config);
   }
@@ -47,6 +49,16 @@ class VariableStore {
     this.globalVariablesResolved = { ...resolved };
     logger.log("Global variables resolved");
     eventBus.emit('store:globalVariablesResolved', resolved);
+  }
+
+  getVariableStatus(name, pageIndex) {
+    return this.variableStatuses.get(`${pageIndex ?? 'global'}:${name}`);
+  }
+
+  setVariableStatus(name, state, pageIndex, message = '') {
+    const status = { state, message };
+    this.variableStatuses.set(`${pageIndex ?? 'global'}:${name}`, status);
+    eventBus.emit('store:variableStatusChanged', name, status, pageIndex);
   }
 
   /**
@@ -197,6 +209,7 @@ class VariableStore {
     this.globalVariablesResolved = {};
     this.pageVariablesResolved = [];
     this.modifiedVariables.clear();
+    this.variableStatuses.clear();
     logger.log("Store cleared");
   }
 }

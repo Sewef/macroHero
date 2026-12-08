@@ -1,12 +1,12 @@
 /* Shared shell, native fields and labels. */
 .mh-control {
   min-width: 0;
-  background: var(--mh-panel);
-  border: 1px solid var(--mh-border);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.mh-control:hover { background: var(--mh-panel-hover); border-color: var(--mh-border-light); }
+.mh-control:hover, .mh-control:focus-within { background: var(--mh-panel); }
 
 .mh-field-input {
   width: 100%;
@@ -29,16 +29,15 @@
   color: var(--mh-text-label);
   font-size: var(--font-xs);
   font-weight: 700;
-  line-height: 1.15;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 :is(.mh-layout-input, .mh-layout-dropdown) {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs);
+  gap: 2px;
+  padding: 2px var(--spacing-xs);
 }
 .mh-dropdown-select {
   padding-right: 24px;
@@ -51,21 +50,24 @@
 
 /* Read-only values. */
 .mh-layout-value {
+  --value-font-size: var(--font-lg);
   display: grid;
   grid-template-rows: min-content 1fr;
+  background: var(--mh-panel);
   align-items: center;
-  gap: 2px;
-  min-height: 36px;
-  padding: var(--spacing-xs) var(--spacing-sm);
+  gap: 0;
+  min-height: var(--touch-height);
+  padding: 2px var(--spacing-sm);
 }
 .mh-value-content {
   min-width: 0;
   overflow: hidden;
   color: var(--mh-text);
   font-family: var(--font-mono);
-  font-size: var(--font-lg);
+  font-size: var(--value-font-size);
   font-weight: 750;
-  line-height: 1.1;
+  /* Status text keeps the same line box as the resolved value. */
+  line-height: calc(var(--value-font-size) * 1.1);
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -78,8 +80,7 @@
   font-weight: 500;
   text-align: left;
 }
-.mh-value-content.mh-loading::after { content: '...'; animation: mh-loading-pulse 1.2s ease-in-out infinite; }
-@keyframes mh-loading-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
 .mh-value-error {
   min-width: 0;
   overflow: hidden;
@@ -97,11 +98,11 @@
   min-width: 0;
   min-height: var(--touch-height);
   margin: 0;
-  padding: 0 var(--spacing-md);
+  padding: 2px var(--spacing-md);
   overflow: hidden;
   color: var(--matrix-button-color, var(--mh-text));
-  background: var(--matrix-button-background, color-mix(in srgb, var(--mh-accent) var(--action-fill, 15%), var(--mh-panel)));
-  border: 1px solid var(--action-border, color-mix(in srgb, var(--mh-accent) 48%, var(--mh-border)));
+  background: var(--matrix-button-background, color-mix(in srgb, var(--mh-accent) var(--action-fill, 6%), var(--mh-panel)));
+  border: 1px solid var(--action-border, var(--mh-border));
   border-radius: var(--radius-md);
   font: inherit;
   font-size: var(--font-sm);
@@ -109,12 +110,14 @@
   line-height: 1.1;
   text-align: center;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  gap: var(--spacing-sm);
   cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast), filter var(--transition-fast);
 }
 .mh-action:hover:not(:disabled) {
-  background: var(--matrix-button-background, color-mix(in srgb, var(--mh-accent) var(--action-hover-fill, 25%), var(--mh-panel-hover)));
+  background: var(--matrix-button-background, color-mix(in srgb, var(--mh-accent) var(--action-hover-fill, 14%), var(--mh-panel-hover)));
   border-color: var(--mh-accent);
   filter: brightness(var(--action-hover-brightness, 1.06));
 }
@@ -125,14 +128,14 @@
 .mh-layout-counter {
   display: grid;
   grid-template-rows: min-content var(--control-height);
-  gap: var(--spacing-xs);
-  min-height: 42px;
-  padding: var(--spacing-xs);
-  overflow: hidden;
+  gap: 2px;
+  min-height: 0;
+  padding: 2px var(--spacing-xs);
+  overflow: visible;
 }
 .mh-counter-controls {
   display: grid;
-  grid-template-columns: var(--counter-step-width) minmax(2.5ch, 1fr) var(--counter-step-width);
+  grid-template-columns: min(var(--counter-step-width), 25%) minmax(0, 1fr) min(var(--counter-step-width), 25%);
   align-items: stretch;
   min-width: 0;
   min-height: var(--control-height);
@@ -178,7 +181,7 @@
   align-items: center;
   gap: var(--spacing-sm);
   min-height: var(--touch-height);
-  padding: var(--spacing-xs) var(--spacing-sm);
+  padding: 2px var(--spacing-sm);
   color: var(--mh-text);
   cursor: pointer;
   user-select: none;
@@ -189,8 +192,8 @@
   overflow: hidden;
   font-size: var(--font-sm);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .mh-toggle-switch { position: relative; width: 36px; height: 20px; flex: 0 0 auto; }
 .mh-toggle-input { position: absolute; width: 0; height: 0; opacity: 0; }
@@ -229,8 +232,8 @@
   min-width: 0;
   margin: var(--spacing-xs) 0;
   align-content: start;
-  grid-auto-rows: minmax(40px, auto);
-  gap: 4px;
+  grid-auto-rows: minmax(var(--touch-height), auto);
+  gap: var(--spacing-xs);
 }
 .mh-layout-matrix.mh-bordered {
   padding: var(--spacing-xs);
@@ -249,7 +252,7 @@
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  min-height: 40px;
+  min-height: var(--touch-height);
   height: 100%;
   padding: 2px 3px;
   border-radius: var(--radius-sm);
@@ -265,7 +268,7 @@
   max-width: 100%;
   overflow: hidden;
   color: inherit;
-  font-size: clamp(0.58rem, 12cqw, var(--font-xs));
+  font-size: var(--font-xs);
   font-weight: 700;
   line-height: 1.1;
   overflow-wrap: anywhere;
@@ -273,5 +276,15 @@
   text-align: center;
   text-overflow: ellipsis;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
 }
+
+.mh-action[data-variant="primary"] { --action-fill: 24%; --action-border: var(--mh-accent); }
+.mh-action[data-variant="danger"] { --mh-accent: var(--mh-error); --action-fill: 12%; --action-border: color-mix(in srgb, var(--mh-error) 55%, var(--mh-border)); }
+.mh-action[data-state="loading"] { cursor: progress; opacity: 0.85; }
+.mh-action[data-state="error"] { border-color: var(--mh-error); }
+.mh-field-input:disabled { opacity: 0.65; cursor: not-allowed; border-style: dashed; }
+.mh-choice:has(input:disabled) { opacity: 0.65; cursor: not-allowed; }
+.mh-field-error { color: var(--mh-error); font-size: var(--font-xs); overflow-wrap: anywhere; }
+.mh-control[data-status="error"] { border-color: color-mix(in srgb, var(--mh-error) 60%, transparent); }
+.mh-control[data-status="loading"] .mh-value-content { color: var(--mh-text-secondary); }

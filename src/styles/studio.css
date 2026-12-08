@@ -1,0 +1,90 @@
+/* Studio shares the runtime's type scale, spacing and interaction sizes. */
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; }
+button, .tab, .btn-small, .btn-icon, .header-tool {
+  min-height: var(--touch-height);
+  border-radius: var(--radius);
+}
+.btn-icon, .header-tool { min-width: 32px; width: auto; }
+input:not([type="checkbox"]):not([type="color"]), select { min-height: var(--control-height); }
+textarea { line-height: 1.5; }
+.input-group { gap: var(--spacing-xs); margin-bottom: var(--spacing-md); }
+.input-group > label, .section-title, .section-label {
+  color: var(--text2);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  text-transform: none;
+  white-space: normal;
+}
+.input-group small { line-height: 1.45; }
+.input-group :is(input, select, textarea)[aria-invalid="true"], .input-group:has([aria-invalid="true"]) .mh-code-editor { border-color: var(--red); }
+.field-error { display: block; color: var(--red); font-size: var(--font-xs); overflow-wrap: anywhere; }
+.input-group:has(.field-error) { scroll-margin: 80px; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+button:disabled, input:disabled, select:disabled { opacity: 0.6; cursor: not-allowed; }
+.topbar { flex-wrap: wrap; padding: var(--spacing-sm) var(--spacing-md); }
+.topbar-left { flex-wrap: wrap; }
+.tabs { flex-wrap: nowrap; overflow-x: auto; padding: 3px; }
+.tab.active { border-color: transparent; box-shadow: inset 0 -3px var(--accent); font-weight: 700; }
+.header-actions { flex-wrap: wrap; }
+.dirty-indicator { color: var(--text2); background: transparent; border-color: transparent; font-weight: 500; }
+.dirty-indicator.is-dirty { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); }
+#saveBtn { min-width: 84px; background: color-mix(in srgb, var(--accent) 25%, var(--surface)); border-color: var(--accent); }
+.editor-message {
+  flex-shrink: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--surface);
+  color: var(--text2);
+  border-bottom: 1px solid var(--border);
+  white-space: pre-line;
+  max-height: 25vh;
+  overflow: auto;
+}
+.editor-message[data-kind="error"] { color: var(--red); }
+.editor-message[data-kind="success"] { color: var(--green); }
+.property-panel { padding: var(--spacing-md); }
+.property-header { min-height: 40px; padding-block: 5px; background: var(--surface); }
+.builder-child-toolbar .btn-small, .builder-child-toolbar select { font-size: var(--font-xs); }
+.sidebar-body { min-height: 0; }
+.sidebar-body > * { flex-shrink: 0; }
+.explorer-eyebrow, .workspace-kicker, .variable-group-title, .tree-variable-list .variable-bucket-header {
+  font-size: var(--font-xs);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.var-item, .tree-variable-list .var-item, .variable-access-path, .studio-statusbar { font-size: var(--font-xs); }
+.tree-variable-list .var-item, .page-tree-view { min-height: var(--touch-height); }
+.var-actions { opacity: 1; }
+.tree-variable-list .variable-list { max-height: 144px; }
+.variable-bucket, .variable-table-card { background: transparent; }
+@media (max-width: 1000px) {
+  .builder-shell { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 100%; }
+  .builder-main { min-height: 300px; }
+  .inspector-resize-handle { display: none; }
+  .inspector-column { border-left: 0; border-top: 1px solid var(--border); min-height: 300px; }
+  .property-panel { flex: 0 0 auto; overflow: visible; }
+  .page-editor-container { height: auto; }
+  .editor-main { overflow: auto; }
+}
+@media (max-width: 640px) {
+  .topbar-left, .header-actions { width: 100%; }
+  .topbar h2 { font-size: var(--font-md); }
+  .tabs { width: 100%; }
+  .header-actions { gap: var(--spacing-xs); }
+  .dirty-indicator { flex-basis: 100%; padding: 0; }
+  .editor-layout { flex-direction: column; }
+  .editor-sidebar { flex: 0 0 auto; width: 100%; max-height: 160px; }
+  .editor-sidebar .sidebar-body { overflow: auto; }
+  .explorer-resize-handle { display: none; }
+  .editor-main { min-height: 0; }
+  .studio-statusbar > span:last-child { display: none; }
+  .row-2, .variable-buckets, .variables-workspace-content { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

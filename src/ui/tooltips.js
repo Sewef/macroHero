@@ -5,7 +5,16 @@ import { richContent } from './richContent.js';
 const bindings = new WeakMap();
 let tooltip;
 let owner;
+let describedElement;
 let generation = 0;
+
+function clearDescription() {
+  if (!describedElement) return;
+  const ids = (describedElement.getAttribute('aria-describedby') || '').split(' ').filter(id => id && id !== 'mh-tooltip');
+  if (ids.length) describedElement.setAttribute('aria-describedby', ids.join(' '));
+  else describedElement.removeAttribute('aria-describedby');
+  describedElement = null;
+}
 
 function getTooltip() {
   if (!tooltip) {
@@ -32,6 +41,10 @@ function evaluate(source, scopes) {
 
 function position(event) {
   const gap = 10;
+  if (!Number.isFinite(event.clientX)) {
+    const rect = owner.getBoundingClientRect();
+    event = { clientX: rect.left, clientY: rect.bottom };
+  }
   const { width, height } = tooltip.getBoundingClientRect();
   const left = event.clientX + gap + width > window.innerWidth ? event.clientX - width - gap : event.clientX + gap;
   const top = event.clientY + gap + height > window.innerHeight ? event.clientY - height - gap : event.clientY + gap;
@@ -41,7 +54,9 @@ function position(event) {
 
 export function bindTooltip(element, source, getScopes) {
   const show = async event => {
+    if (event.type === 'focusin') event.stopPropagation();
     const current = ++generation;
+    clearDescription();
     owner = element;
     const target = getTooltip();
     let text = evaluate(source, getScopes());
@@ -52,12 +67,17 @@ export function bindTooltip(element, source, getScopes) {
     }
     render(richContent(source, text), target);
     target.hidden = false;
+    if (event.type === 'focusin') {
+      describedElement = event.target;
+      describedElement.setAttribute('aria-describedby', [describedElement.getAttribute('aria-describedby'), target.id].filter(Boolean).join(' '));
+    }
     position(event);
   };
   const move = event => { if (owner === element) position(event); };
   const hide = event => {
     if (owner !== element) return;
     generation++;
+    clearDescription();
     owner = null;
     tooltip.hidden = true;
     for (let parent = element.parentElement; parent; parent = parent.parentElement) {
@@ -68,17 +88,25 @@ export function bindTooltip(element, source, getScopes) {
       }
     }
   };
+  const escape = event => { if (event.key === 'Escape') hide(event); };
   bindings.set(element, show);
   element.addEventListener('mouseenter', show);
   element.addEventListener('mousemove', move);
   element.addEventListener('mouseleave', hide);
+  element.addEventListener('focusin', show);
+  element.addEventListener('focusout', hide);
+  element.addEventListener('keydown', escape);
   return () => {
     bindings.delete(element);
     element.removeEventListener('mouseenter', show);
     element.removeEventListener('mousemove', move);
     element.removeEventListener('mouseleave', hide);
+    element.removeEventListener('focusin', show);
+    element.removeEventListener('focusout', hide);
+    element.removeEventListener('keydown', escape);
     if (owner === element) {
       generation++;
+      clearDescription();
       owner = null;
       tooltip.hidden = true;
     }
@@ -87,6 +115,7 @@ export function bindTooltip(element, source, getScopes) {
 
 export function disposeTooltips() {
   generation++;
+  clearDescription();
   owner = null;
   if (tooltip) {
     render(nothing, tooltip);

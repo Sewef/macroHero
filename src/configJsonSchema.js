@@ -131,6 +131,7 @@ export const MACRO_HERO_CONFIG_JSON_SCHEMA = {
         },
         label: { type: "string" },
         text: { type: "string" },
+        variant: { enum: ["default", "primary", "danger"] },
         var: { type: "string" },
         placeholder: { type: "string" },
         tooltip: { type: "string" },

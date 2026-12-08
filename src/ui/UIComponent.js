@@ -47,7 +47,12 @@ export class UIComponent {
           if (this.disposed || this.texts.get(raw) !== entry || entry.stale) return;
           entry.value = value;
           this.requestUpdate();
-        }).catch(error => this.handleError('Text', error));
+        }).catch(error => {
+          if (this.disposed || this.texts.get(raw) !== entry || entry.stale) return;
+          entry.value = 'Unavailable';
+          this.handleError('Display expression', error);
+          this.requestUpdate();
+        });
       } else entry.value = result;
     }
     return entry.value;
@@ -67,7 +72,10 @@ export class UIComponent {
     return html`<div class="mh-value-error">Variable not found: ${this.item.var}</div>`;
   }
 
-  handleError(context, error) { logger.error(`[${context}]`, error); }
+  handleError(context, error) {
+    logger.error(`[${context}]`, error);
+    if (!this.disposed) this.services.showFeedback?.(`${context} — ${error?.message || String(error)}`, 'error');
+  }
 
   variableChanged() {}
 

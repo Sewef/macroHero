@@ -1,4 +1,6 @@
 import OBR from "@owlbear-rodeo/sdk";
+import { html, render } from 'lit';
+import { showFeedback } from './ui/feedback.js';
 import { openConfigModal, loadConfig, loadConfigFromLocalStorage } from "./config.js";
 import { initUI, updateConfig, setGlobalVariables, reloadCurrentPage, disposeUI } from "./ui.js";
 import { resolveVariables } from "./expressionEvaluator.js";
@@ -34,7 +36,11 @@ function applyTheme(theme) {
   }
 }
 
-document.getElementById("configBtn").onclick = () => openConfigModal(() => window.location.reload());
+async function openSettings() {
+  try { await openConfigModal(() => window.location.reload()); }
+  catch (error) { showFeedback(`Could not open settings: ${error.message}`, 'error'); }
+}
+document.getElementById("configBtn").onclick = openSettings;
 document.getElementById("reloadBtn").onclick = reloadCurrentPage;
 
 // Ensure pending localStorage changes are saved before page unloads
@@ -196,6 +202,14 @@ OBR.onReady(async () => {
     if (debugModesUnsub) broadcastUnsubs.push(debugModesUnsub);
   } catch (error) {
     logger.error("Error during initialization:", error);
+    const overlay = document.getElementById('loadingOverlay');
+    overlay.classList.remove('hidden');
+    overlay.setAttribute('role', 'alert');
+    render(html`<div class="mh-startup-error">
+      <h2>Could not open your workspace</h2><p>${error.message || String(error)}</p>
+      <button type="button" class="mh-action" @click=${() => window.location.reload()}>Retry</button>
+      <button type="button" class="mh-action" @click=${openSettings}>Open settings</button>
+    </div>`, overlay);
   }
 });
 

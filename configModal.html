@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Macro Hero Studio</title>
   <link rel="stylesheet" href="/src/configModal.css" />
+  <link rel="stylesheet" href="/src/styles/studio.css" />
   <script src="/src/configModal.js" type="module"></script>
 </head>
 
@@ -31,6 +32,8 @@
     </div>
   </div>
 
+  <div id="editorMessage" class="editor-message" role="status" aria-live="polite" hidden></div>
+
   <form id="configForm" onsubmit="return false;">
 
     <!-- ── PROJECT STUDIO ──────────────────────────── -->
@@ -43,7 +46,7 @@
               <strong>Macro Hero</strong>
             </div>
             <div class="explorer-header-actions">
-              <span class="explorer-badge">v2</span>
+              <span class="explorer-badge">v3</span>
               <button type="button" id="collapseExplorerBtn" class="btn-icon" title="Collapse explorer" aria-label="Collapse explorer">‹</button>
             </div>
           </div>
@@ -110,7 +113,7 @@
         <label><span id="cfgLabel">Raw JSON Configuration</span></label>
         <textarea id="cfgArea" class="raw-config-area raw-config-source"></textarea>
         <div id="jsonEditorHost" class="json-editor-host jse-theme-dark"></div>
-        <div id="jsonEditorStatus" class="json-editor-status"></div>
+      <div id="jsonEditorStatus" class="json-editor-status" role="status" aria-live="polite"></div>
       </div>
       <button type="button" id="syncFromJson">Apply JSON to Studio</button>
     </div>

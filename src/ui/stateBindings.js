@@ -34,6 +34,7 @@ export async function writeStateValue(page, name, value) {
   page._resolved[name] = value;
   page._variablesVersion = (page._variablesVersion || 0) + 1;
   if (page._pageIndex !== undefined) {
+    variableStore.setVariableStatus(name, 'ready', page._pageIndex);
     variableStore.setVariableResolved(name, value, page._pageIndex);
     await updateRuntimeState(page._pageIndex, name, value);
   }

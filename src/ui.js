@@ -11,6 +11,8 @@ import { handleButtonClick } from './executor.js';
 import { resolveAllPageVariables, resolveVariables } from './expressionEvaluator.js';
 import { variableEngine } from './engines/VariableEngine.js';
 import { disposeTooltips } from './ui/tooltips.js';
+import { navigateTabs } from './ui/tabNavigation.js';
+import { beginAction, showFeedback, disposeFeedback } from './ui/feedback.js';
 import { createDebugLogger } from './debugMode.js';
 
 const logger = createDebugLogger('ui');
@@ -19,6 +21,8 @@ let currentPage = null;
 let globalVariables = {};
 let services = null;
 let renderScheduled = false;
+const scrollPositions = new Map();
+let refreshing = false;
 
 async function broadcastConfigUpdated() {
   try {
@@ -43,7 +47,7 @@ function evaluateText(raw, page) {
   const parts = splitDisplayText(raw);
   const scopes = buildVariableScopes(page);
   if (parts.length === 1 && parts[0].expression !== undefined) {
-    return variableEngine.evaluateExpression(parts[0].expression, { ...scopes.Global, ...scopes.Page }, scopes)
+    return variableEngine.evaluateExpression(parts[0].expression, { ...scopes.Global, ...scopes.Page }, scopes, { throwErrors: true })
       .then(value => value == null ? '' : String(value));
   }
   return parts.map(part => {
@@ -61,6 +65,8 @@ function createServices() {
     get globalVariables() { return globalVariables; },
     broadcastConfigUpdated,
     handleButtonClick,
+    beginAction,
+    showFeedback,
     evaluateText,
     getVariableScopes: buildVariableScopes,
     renderChildren(items = [], page, presentation = {}) {
@@ -88,15 +94,24 @@ export function initUI(cfg) {
 function renderPageButtons() {
   const bar = document.getElementById('pageBar');
   render(html`${config.pages?.length ? repeat(config.pages, page => page.id, (page, index) => html`
-    <button type="button" class="tab ${index === currentPage ? 'active' : ''}" role="tab"
+    <button type="button" id=${`mh-tab-${page.id}`} class="tab ${index === currentPage ? 'active' : ''}" role="tab"
+      tabindex=${index === currentPage ? '0' : '-1'} aria-controls="content" title=${page.title ?? page.label ?? ''}
       aria-selected=${index === currentPage ? 'true' : 'false'} @click=${() => selectPage(index)}>
       ${page.title ?? page.label ?? `Page ${index + 1}`}
     </button>`) : html`<i>No pages</i>`}`, bar);
   bar.setAttribute('role', 'tablist');
+  bar.setAttribute('aria-label', 'Pages');
+  bar.onkeydown = navigateTabs;
+}
+
+function rememberScroll() {
+  const page = config?.pages?.[currentPage];
+  if (page) scrollPositions.set(page.id, document.getElementById('content').scrollTop);
 }
 
 async function selectPage(index) {
-  if (!config?.pages?.[index]) return;
+  if (!config?.pages?.[index] || index === currentPage) return;
+  rememberScroll();
   currentPage = index;
   renderPageButtons();
   await renderPageContent(config.pages[index]);
@@ -129,6 +144,9 @@ async function renderPageContent(page) {
   const pageIndex = config.pages.indexOf(page);
   page._pageIndex = pageIndex;
   variableStore.setCurrentPage(pageIndex);
+  container.setAttribute('role', 'tabpanel');
+  container.setAttribute('tabindex', '0');
+  container.setAttribute('aria-labelledby', `mh-tab-${page.id}`);
   const values = variableStore.getPageVariablesResolved(pageIndex);
   page._resolved = Object.fromEntries(getVariableNames(page)
     .filter(name => !isComputed(page, name) || values[name] !== undefined)
@@ -136,16 +154,44 @@ async function renderPageContent(page) {
 
   // Key the page boundary, retain every block DOM node within that page.
   render(html`${repeat([page], candidate => candidate, candidate =>
-    html`${services.renderChildren(candidate.layout, candidate)}`)}`, container);
+    html`${candidate.layout?.length ? services.renderChildren(candidate.layout, candidate)
+      : html`<div class="mh-empty-state"><h2>This page is empty</h2><p>Open settings to add components.</p></div>`}`)}`, container);
+  const scrollTop = scrollPositions.get(page.id) || 0;
+  container.scrollTop = scrollTop;
+  requestAnimationFrame(() => { if (config?.pages?.[currentPage] === page) container.scrollTop = scrollTop; });
   const targets = collectLayoutVariableTargets(page, pageIndex);
-  if (!targets.size) return;
+  if (!targets.size) return [];
   try {
     await resolveAllPageVariables(config, globalVariables, targets);
-  } catch (error) { logger.error('Visible variable resolution failed:', error); }
+    return [...targets].flatMap(target => {
+      const [pageId, name] = target.split('.');
+      const index = config.pages.findIndex(candidate => candidate.id === pageId);
+      const status = variableStore.getVariableStatus(name, index);
+      return status?.state === 'error' ? [new Error(status.message)] : [];
+    });
+  } catch (error) {
+    logger.error('Visible variable resolution failed:', error);
+    return [error];
+  }
 }
 
 export async function reloadCurrentPage() {
-  if (currentPage !== null && config?.pages?.[currentPage]) await renderPageContent(config.pages[currentPage]);
+  if (refreshing || currentPage === null || !config?.pages?.[currentPage]) return;
+  refreshing = true;
+  rememberScroll();
+  const button = document.getElementById('reloadBtn');
+  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+  const feedback = beginAction('Refresh values');
+  try {
+    const errors = await renderPageContent(config.pages[currentPage]);
+    if (errors.length) throw errors[0];
+    feedback.success();
+  }
+  catch (error) { feedback.error(error); }
+  finally {
+    refreshing = false;
+    if (button) { button.disabled = false; button.setAttribute('aria-busy', 'false'); }
+  }
 }
 
 export function renderConfigUI() {
@@ -158,12 +204,16 @@ export function renderConfigUI() {
     if (title) title.textContent = config.global?.title || 'Macro Hero';
     renderPageButtons();
     if (currentPage !== null && config.pages[currentPage]) renderPageContent(config.pages[currentPage]);
-    else render(nothing, document.getElementById('content'));
+    else render(html`<div class="mh-empty-state"><h2>Your workspace is empty</h2>
+      <p>Open settings to create your first page.</p>
+      <button type="button" class="mh-action mh-layout-button" @click=${() => document.getElementById('configBtn')?.click()}>Open settings</button>
+    </div>`, document.getElementById('content'));
   });
 }
 
 export async function updateConfig(newConfig) {
   const selectedId = config?.pages?.[currentPage]?.id;
+  rememberScroll();
   config = newConfig;
   await restoreRuntimeState(config);
   variableStore.setConfig(config);
@@ -182,6 +232,8 @@ export function disposeUI() {
     if (container) render(nothing, container);
   }
   disposeTooltips();
+  disposeFeedback();
+  scrollPositions.clear();
   config = null;
   currentPage = null;
   services = null;

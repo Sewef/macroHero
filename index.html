@@ -12,15 +12,19 @@
       <header class="mh-header">
         <div class="mh-title">Macro Hero</div>
         <div class="mh-header-buttons">
-          <button class="mh-config-btn" id="reloadBtn" title="Reload Variables">🔄</button>
-          <button class="mh-config-btn" id="configBtn" title="Configuration">⚙️</button>
+          <button type="button" class="mh-config-btn" id="reloadBtn" title="Refresh values" aria-label="Refresh values">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/></svg>
+          </button>
+          <button type="button" class="mh-config-btn" id="configBtn" title="Open settings" aria-label="Open settings">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--mh-surface)"/><circle cx="15" cy="17" r="3" fill="var(--mh-surface)"/></svg>
+          </button>
         </div>
       </header>
 
       <nav id="pageBar" class="mh-pagebar" aria-label="Pages"></nav>
 
-      <main id="content" class="mh-content hidden"></main>
-      <div id="loadingOverlay" class="mh-loading-overlay" role="status" aria-live="polite"></div>
+      <main id="content" class="mh-content hidden" role="tabpanel" tabindex="0"></main>
+      <div id="loadingOverlay" class="mh-loading-overlay" role="status" aria-live="polite"><span class="mh-spinner" aria-hidden="true"></span><span>Opening your workspace&hellip;</span></div>
     </div>
 
     <script type="module" src="/src/main.js"></script>

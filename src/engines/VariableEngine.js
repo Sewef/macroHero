@@ -124,7 +124,7 @@ class VariableEngine {
    * @param {Object} resolvedVars - Variables available in scope
    * @returns {Promise<any>} Result
    */
-  async evaluateExpression(expression, resolvedVars = {}, scopes = {}) {
+  async evaluateExpression(expression, resolvedVars = {}, scopes = {}, options = {}) {
     try {
       // Literal values pass through unchanged
       if (expression === null || expression === undefined) return expression;
@@ -144,6 +144,7 @@ class VariableEngine {
       return result;
     } catch (error) {
       logger.error('Evaluation error:', error);
+      if (options.throwErrors) throw error;
       return null;
     }
   }
@@ -244,11 +245,15 @@ class VariableEngine {
         const oldValue = resolved[varName];
 
         if (isComputed(scopeConfig, varName)) {
+          const index = options.scope === 'global' ? null : variableStore.config?.pages?.indexOf(scopeConfig);
+          variableStore.setVariableStatus(varName, 'loading', index);
           value = await this.evaluateExpression(
             getComputedExpression(scopeConfig.computed[varName]),
             resolved,
             this._buildVariableScopes(resolved, scopeConfig, options),
+            { throwErrors: true },
           );
+          variableStore.setVariableStatus(varName, 'ready', index);
         } else {
           value = Object.prototype.hasOwnProperty.call(resolvedVars, varName)
             ? resolvedVars[varName]
@@ -267,6 +272,8 @@ class VariableEngine {
       } catch (error) {
         logger.error('Error resolving variable:', varName, error);
         resolved[varName] = null;
+        const index = options.scope === 'global' ? null : variableStore.config?.pages?.indexOf(scopeConfig);
+        variableStore.setVariableStatus(varName, 'error', index, error.message || String(error));
       }
     }
 
@@ -311,7 +318,7 @@ class VariableEngine {
       values[pageKey] = getScopeValues(page, cached);
       for (const name of getVariableNames(page)) {
         nodes.set(`${pageKey}.${name}`, {
-          pageKey, name,
+          pageKey, pageIndex, name,
           computed: isComputed(page, name),
           expression: getComputedExpression(page.computed?.[name]),
         });
@@ -354,17 +361,20 @@ class VariableEngine {
       visiting.delete(nodeId);
 
       if (node.computed) {
-        values[node.pageKey][node.name] = cyclic.has(nodeId)
-          ? null
-          : await this.evaluateExpression(
+        variableStore.setVariableStatus(node.name, 'loading', node.pageIndex);
+        try {
+          if (cyclic.has(nodeId)) throw new Error('Circular variable dependency');
+          values[node.pageKey][node.name] = await this.evaluateExpression(
             node.expression,
             { ...globalValues, ...values[node.pageKey] },
-            {
-              Global: { ...globalValues },
-              Page: values[node.pageKey],
-              Pages: values,
-            },
+            { Global: { ...globalValues }, Page: values[node.pageKey], Pages: values },
+            { throwErrors: true },
           );
+          variableStore.setVariableStatus(node.name, 'ready', node.pageIndex);
+        } catch (error) {
+          values[node.pageKey][node.name] = null;
+          variableStore.setVariableStatus(node.name, 'error', node.pageIndex, error.message || String(error));
+        }
       }
       completed.add(nodeId);
     };

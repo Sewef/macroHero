@@ -25,6 +25,8 @@ import {
   parseConfig,
 } from "./configModal/utils.js";
 import { formatValidationErrors, validateConfigShape } from "./configValidation.js";
+import { navigateTabs } from './ui/tabNavigation.js';
+import { enhanceForm, setFieldError, clearFieldError } from './configModal/formFeedback.js';
 
 import { initDebugModeUI } from "./configModal/debugMode.js";
 import { initTokenHelperUI, refresh as refreshTokenHelper } from "./configModal/tokenHelper.js";
@@ -44,6 +46,17 @@ let projectEditorMounted = false;
 let themeUnsubscribe = null;
 let isDirty = false;
 let savedConfigFingerprint = '';
+let inspectorDraft = false;
+let credentialsDirty = false;
+let saving = false;
+
+function _showMessage(message, kind = 'info') {
+  const element = document.getElementById('editorMessage');
+  element.hidden = false;
+  element.textContent = message;
+  element.dataset.kind = kind;
+  element.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+}
 
 function _configFingerprint(config) {
   try { return JSON.stringify(prepareConfigForSave(normalizeConfig(config))); }
@@ -51,9 +64,14 @@ function _configFingerprint(config) {
 }
 
 function _setDirty(next = true) {
-  isDirty = Boolean(next);
+  isDirty = Boolean(next || inspectorDraft || credentialsDirty);
   const indicator = document.getElementById('dirtyIndicator');
-  if (indicator) indicator.hidden = !isDirty;
+  if (indicator) {
+    indicator.hidden = false;
+    indicator.textContent = inspectorDraft ? 'Field edits pending' : isDirty ? 'Unsaved changes' : 'All changes saved';
+    indicator.classList.toggle('is-dirty', isDirty);
+    indicator.setAttribute('role', 'status');
+  }
   document.title = `${isDirty ? '• ' : ''}Macro Hero Studio`;
 }
 
@@ -100,13 +118,23 @@ async function switchTab(tabName) {
     await _captureCurrentTabState();
   } catch (e) {
     logger.error('Error syncing current tab:', e);
-    alert('Cannot switch tab yet: ' + e.message);
+    if (currentTab === 'json') setFieldError('cfgArea', e.message);
+    _showMessage('Cannot switch tab yet: ' + e.message, 'error');
     return;
   }
 
   currentTab = tabName;
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
-  document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id === `${tabName}-tab`));
+  document.querySelectorAll('.tabs .tab').forEach(tab => {
+    const active = tab.dataset.tab === tabName;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  document.querySelectorAll('.tab-content').forEach(panel => {
+    const active = panel.id === `${tabName}-tab`;
+    panel.classList.toggle('active', active);
+    panel.setAttribute('aria-hidden', String(!active));
+  });
 
   if (tabName === 'editor') {
     await _mountBuilder();
@@ -117,6 +145,7 @@ async function switchTab(tabName) {
       const rawJsonEditor = await _loadRawJsonEditor();
       rawJsonEditor.ensureRawJsonEditor();
       rawJsonEditor.syncRawJsonEditorFromTextarea();
+      enhanceForm(document.getElementById('json-tab'));
       _setRawEditorFallback(false);
     } catch (e) {
       logger.warn('Enhanced JSON editor unavailable; using plain text mode:', e);
@@ -143,7 +172,7 @@ function _syncEditorToJson() {
     _setRawJsonText(formatConfig(prepareConfigForSave(currentConfig)));
   } catch (e) {
     logger.error('Error exporting config:', e);
-    alert('Error exporting config: ' + e.message);
+    _showMessage('Error exporting config: ' + e.message, 'error');
   }
 }
 
@@ -164,9 +193,10 @@ async function _syncJsonToEditor() {
     if (projectEditorModule && projectEditorMounted) {
       projectEditorModule.rerenderEditor(currentConfig);
     }
-    alert('JSON applied to Studio');
+    _showMessage('JSON applied to Studio.', 'success');
   } catch (e) {
-    alert('Invalid JSON: ' + e.message);
+    setFieldError('cfgArea', e.message);
+    _showMessage('Invalid JSON: ' + e.message, 'error');
   }
 }
 
@@ -300,7 +330,7 @@ async function _loadDefaultConfig() {
     const defaultConfig = await loadConfigFile('/default');
     
     if (!defaultConfig) {
-      alert('Default config not found');
+      _showMessage('Default config not found.', 'error');
       return;
     }
 
@@ -322,10 +352,10 @@ async function _loadDefaultConfig() {
     }
 
     logger.log('Default config loaded');
-    alert('Default configuration loaded successfully');
+    _showMessage('Default configuration loaded. Save to keep these changes.', 'success');
   } catch (e) {
     logger.error('Error loading default config:', e);
-    alert('Error loading default config: ' + e.message);
+    _showMessage('Error loading default config: ' + e.message, 'error');
   }
 }
 
@@ -375,14 +405,31 @@ OBR.onReady(() => {
 
     _setRawJsonText(JSON.stringify(prepareConfigForSave(cfg), null, 2));
     document.querySelectorAll('.tab').forEach(tab => {
+      tab.id = `studio-tab-${tab.dataset.tab}`;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', `${tab.dataset.tab}-tab`);
+      const panel = document.getElementById(`${tab.dataset.tab}-tab`);
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
       addTrackedListener(tab, 'click', e => { e.preventDefault(); switchTab(tab.dataset.tab).catch(err => logger.error('Tab switch failed:', err)); });
     });
+    const tabs = document.querySelector('.tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Studio views');
+    tabs.onkeydown = navigateTabs;
+    enhanceForm(document.getElementById('configForm'));
 
     document.getElementById('syncFromJson').onclick = () => _syncJsonToEditor().catch(err => {
       logger.error('JSON sync failed:', err);
-      alert('Invalid JSON: ' + err.message);
+      _showMessage('Invalid JSON: ' + err.message, 'error');
     });
     document.getElementById('saveBtn').onclick = async () => {
+      if (saving) return;
+      saving = true;
+      const saveButton = document.getElementById('saveBtn');
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving…';
+      saveButton.setAttribute('aria-busy', 'true');
       logger.log('Save clicked');
       try {
         let config;
@@ -401,18 +448,29 @@ OBR.onReady(() => {
         if (gsError) {
           if (gsErrEl) { gsErrEl.textContent = gsError; gsErrEl.style.display = 'block'; }
           await switchTab('integrations');
+          setFieldError('apiKeyInput', gsError);
           throw new Error(gsError);
         }
 
+        const validation = validateConfigShape(prepareConfigForSave(config));
+        if (!validation.valid) throw new Error(formatValidationErrors(validation.errors));
         saveGoogleSheetsInputs();
         if (!await saveConfigToLocalStorage(config)) throw new Error('Could not save the configuration to local storage.');
         savedConfigFingerprint = _configFingerprint(config);
+        inspectorDraft = false;
+        credentialsDirty = false;
         _setDirty(false);
         logger.log('Config saved to localStorage');
         await _closeModal({ savedFromModal: true, gsheetUpdated: true });
       } catch (e) {
         logger.error('Save error:', e);
-        alert('Error: ' + e.message);
+        if (currentTab === 'json') setFieldError('cfgArea', e.message);
+        _showMessage('Could not save: ' + e.message, 'error');
+      } finally {
+        saving = false;
+        saveButton.disabled = false;
+        saveButton.textContent = 'Save';
+        saveButton.setAttribute('aria-busy', 'false');
       }
     };
 
@@ -424,8 +482,12 @@ OBR.onReady(() => {
     };
 
     addTrackedListener(document.getElementById('cfgArea'), 'input', () => _setDirty(true));
-    addTrackedListener(document, 'macrohero:raw-json-change', () => _setDirty(true));
-    addTrackedListener(document.getElementById('apiKeyInput'), 'input', () => _setDirty(true));
+    addTrackedListener(document, 'macrohero:raw-json-change', () => { clearFieldError('cfgArea'); _setDirty(true); });
+    addTrackedListener(document.getElementById('apiKeyInput'), 'input', () => { credentialsDirty = true; _setDirty(true); });
+    addTrackedListener(document, 'macrohero:inspector-draft', event => {
+      inspectorDraft = event.detail.dirty;
+      _setDirty(_configFingerprint(currentConfig) !== savedConfigFingerprint);
+    });
     addTrackedListener(window, 'beforeunload', event => {
       if (!isDirty) return;
       event.preventDefault();
