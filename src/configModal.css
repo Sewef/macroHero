@@ -1,4 +1,5 @@
 @import './styles/tokens.css';
+@import './styles/scrollbars.css';
 /* ── CSS Variables ────────────────────────────────── */
 :root {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -2348,12 +2349,6 @@ textarea {
 .form-error-inline {
   margin: 8px 0 0;
 }
-
-/* ── Scrollbars ───────────────────────────────────── */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--accent-dim); }
 
 /* ── Integrations ─────────────────────────────────── */
 .integration-module {

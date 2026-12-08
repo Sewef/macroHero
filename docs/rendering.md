@@ -41,6 +41,9 @@ when stale or disposed. Component cleanup cancels pending field timers and remov
 tooltip listeners. Actions persist state through the engine rather than saving the
 whole project definition.
 
+Project definitions and mutable state use the room-scoped IndexedDB repository;
+see [storage.md](storage.md) for its layout, migration and save semantics.
+
 ## Styles
 
 `src/style.css` imports four modules in `src/styles`: theme, layout, controls and

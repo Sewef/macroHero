@@ -1,5 +1,6 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import 'fake-indexeddb/auto';
 import { registerHooks } from 'node:module';
 const sdkSource = `
 const OBR = {
@@ -36,12 +37,19 @@ const { handleButtonClick } = await import('../src/executor.js');
 const { UIComponent } = await import('../src/ui/UIComponent.js');
 const { CounterComponent } = await import('../src/ui/CounterComponent.js');
 const storage = await import('../src/storage.js');
+const persistence = await import('../src/persistence.js');
 const { resolveAllPageVariables } = await import('../src/expressionEvaluator.js');
 
 const storageKey = 'macroHero_evaluatedVariables_test-room';
 
 beforeEach(async () => {
   await storage.clearAllRuntimeState();
+  await persistence.closeDatabase();
+  await new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(persistence.roomDatabaseName('test-room'));
+    request.onsuccess = resolve;
+    request.onerror = () => reject(request.error);
+  });
   stored.clear();
   variableStore.clear();
   variableEngine.invalidateDependencyGraph();
@@ -63,8 +71,8 @@ function freezeDeclarations(config) {
 async function setup(raw, savedState = {}) {
   const config = normalizeConfig({ schemaVersion: 3, ...raw });
   stored.set(storageKey, JSON.stringify(savedState));
-  const runtimeState = await storage.loadAllRuntimeState();
   await storage.configureRuntimeStateStorage(config);
+  const runtimeState = await storage.loadAllRuntimeState();
   mergeRuntimeStateIntoConfig(config, runtimeState);
   variableStore.setConfig(config);
   const global = await variableEngine.resolveVariables(config.global, config.global._resolved, null, { scope: 'global' });
@@ -107,7 +115,7 @@ test('restored state survives command mutation and dependent recalculation witho
   assert.equal(config.global.state.count.default, 2);
   assert.equal(page.state.count.default, 3);
   await storage.flushPendingChanges();
-  assert.deepEqual(JSON.parse(stored.get(storageKey)), { __global: { count: 5 }, sheet: { count: 9 } });
+  assert.deepEqual(await persistence.readRuntimeState('test-room'), { __global: { count: 5 }, sheet: { count: 9 } });
   assert.equal('variables' in prepareConfigForSave(config).global, false);
 });
 
@@ -207,12 +215,12 @@ test('storage migrates old keys, removes calculated values, and rejects non-stat
     id: 'sheet', label: 'Sheet', state: { count: 3 }, computed: { doubled: 'Page.count * 2' }, layout: [],
   }] }, { 0: { count: 8, doubled: 16, obsolete: 1 }, __global: { enabled: false }, removed: { count: 1 } });
   assert.deepEqual(config.pages[0]._resolved, { count: 8 });
-  assert.deepEqual(JSON.parse(stored.get(storageKey)), { __global: { enabled: false }, sheet: { count: 8 } });
+  assert.deepEqual(await persistence.readRuntimeState('test-room'), { __global: { enabled: false }, sheet: { count: 8 } });
   await assert.rejects(storage.updateRuntimeState(0, 'doubled', 100), /State not declared/);
   await assert.rejects(storage.updateRuntimeState(0, 'unknown', 1), /State not declared/);
   await storage.updateRuntimeState(0, 'count', 9);
   await storage.flushPendingChanges();
-  assert.equal(JSON.parse(stored.get(storageKey)).sheet.count, 9);
+  assert.equal((await persistence.readRuntimeState('test-room')).sheet.count, 9);
 });
 
 test('replacing the config clears resolved values from the previous config', async () => {
@@ -234,12 +242,12 @@ test('restoring a changed config flushes pending state and configures new declar
   assert.equal(changed.pages[0].state.count, 3);
   await storage.updateRuntimeState(0, 'added', true);
   await storage.flushPendingChanges();
-  assert.deepEqual(JSON.parse(stored.get(storageKey)).sheet, { count: 9, added: true });
+  assert.deepEqual((await persistence.readRuntimeState('test-room')).sheet, { count: 9, added: true });
 });
 
 test('storage persists cleanup even when every old scope is removed', async () => {
   await setup({ global: {}, pages: [] }, { removed: { obsolete: 1 } });
-  assert.deepEqual(JSON.parse(stored.get(storageKey)), {});
+  assert.deepEqual(await persistence.readRuntimeState('test-room'), {});
 });
 
 test('renaming a page preserves persisted state and the page index lookup', async () => {
@@ -247,5 +255,38 @@ test('renaming a page preserves persisted state and the page index lookup', asyn
   await storage.renameRuntimeStatePageScope('sheet', 'renamed');
   await storage.updateRuntimeState(0, 'count', 10);
   await storage.flushPendingChanges();
-  assert.deepEqual(JSON.parse(stored.get(storageKey)), { renamed: { count: 10 } });
+  assert.deepEqual(await persistence.readRuntimeState('test-room'), { renamed: { count: 10 } });
+});
+
+test('IndexedDB migration preserves renamed legacy state before persisting canonical definitions', async () => {
+  const raw = { schemaVersion: 2, global: { variables: {} }, pages: [{
+    id: 'Battle Page', label: 'Battle', variables: { 'attack bonus': { value: 2 } }, layout: [],
+  }] };
+  stored.set('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw));
+  stored.set(storageKey, JSON.stringify({ 'Battle Page': { 'attack bonus': 7 } }));
+  const { loadConfig } = await import('../src/config.js');
+  const loaded = await loadConfig();
+  assert.equal(loaded.pages[0].id, 'battle_page');
+  assert.equal(loaded.pages[0]._resolved.attack_bonus, 7);
+  assert.deepEqual(await persistence.readRuntimeState('test-room'), { battle_page: { attack_bonus: 7 } });
+  assert.equal((await persistence.readProject('test-room')).pages[0]._resolved, undefined);
+  assert.equal(JSON.parse(stored.get(storageKey))['Battle Page']['attack bonus'], 7);
+});
+
+test('the IndexedDB save queue retains newer edits after an aborted transaction', async () => {
+  await setup({ global: {}, pages: [{ id: 'sheet', label: 'Sheet', state: { count: 3, other: 2 }, layout: [] }] });
+  await storage.updateRuntimeState(0, 'count', 4);
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (value, ...args) {
+    if (this.name === 'state') throw new DOMException('Simulated quota failure', 'QuotaExceededError');
+    return put.call(this, value, ...args);
+  };
+  try {
+    const results = await Promise.allSettled([storage.updateRuntimeState(0, 'count', 5), storage.updateRuntimeState(0, 'count', 9)]);
+    assert.ok(results.every(result => result.status === 'rejected'));
+  } finally { IDBObjectStore.prototype.put = put; }
+  assert.equal((await persistence.readRuntimeState('test-room')).sheet.count, 4);
+  assert.equal(storage.getStorageStats().pendingChanges, 1);
+  await storage.flushPendingChanges();
+  assert.equal((await persistence.readRuntimeState('test-room')).sheet.count, 9);
 });

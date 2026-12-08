@@ -140,7 +140,7 @@ test('checkboxes, toggles, dropdown options, readonly bindings and persisted val
   await expect(page.getByRole('spinbutton', { name: 'Computed count' })).toBeDisabled();
   await page.getByRole('combobox', { name: 'Choice' }).selectOption('c');
   await page.evaluate(() => window.harness.flushPendingChanges());
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('macroHero_evaluatedVariables_test-room')));
+  const stored = await page.evaluate(async () => (await import('/src/persistence.js')).readRuntimeState('test-room'));
   expect(stored.sheet).toMatchObject({ enabled: true, choice: 'c' });
   expect(stored.sheet).not.toHaveProperty('computed');
 });

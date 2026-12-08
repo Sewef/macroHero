@@ -13,7 +13,7 @@
  */
 
 import OBR from "@owlbear-rodeo/sdk";
-import { MODAL_LABEL, loadConfig, saveConfigToLocalStorage } from "./config.js";
+import { MODAL_LABEL, loadConfig, saveStoredConfig } from "./config.js";
 import { normalizeConfig, prepareConfigForSave } from "./configSchema.js";
 import { createDebugLogger } from "./debugMode.js";
 import { loadConfigFile } from "./configLoader.js";
@@ -455,12 +455,12 @@ OBR.onReady(() => {
         const validation = validateConfigShape(prepareConfigForSave(config));
         if (!validation.valid) throw new Error(formatValidationErrors(validation.errors));
         saveGoogleSheetsInputs();
-        if (!await saveConfigToLocalStorage(config)) throw new Error('Could not save the configuration to local storage.');
+        if (!await saveStoredConfig(config)) throw new Error('Could not save the configuration to IndexedDB.');
         savedConfigFingerprint = _configFingerprint(config);
         inspectorDraft = false;
         credentialsDirty = false;
         _setDirty(false);
-        logger.log('Config saved to localStorage');
+        logger.log('Config committed to IndexedDB');
         await _closeModal({ savedFromModal: true, gsheetUpdated: true });
       } catch (e) {
         logger.error('Save error:', e);

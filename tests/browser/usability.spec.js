@@ -21,6 +21,38 @@ async function studio(page) {
   await expect(page.locator('#projectSettingsNav')).toBeVisible();
 }
 
+test('scrollbars follow the theme in the workspace and Studio', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = Array.from({ length: 40 }, (_, index) => ({ type: 'text', text: `Line ${index}` }));
+  await mount(page, raw);
+  const content = page.locator('#content');
+  const dark = await content.evaluate(element => {
+    element.scrollTop = 100;
+    return { color: getComputedStyle(element).scrollbarColor, width: getComputedStyle(element).scrollbarWidth,
+      scrollTop: element.scrollTop, rootOverflow: getComputedStyle(document.documentElement).overflowY };
+  });
+  expect(dark.width).toBe('thin');
+  expect(dark.color).not.toBe('auto');
+  expect(dark.scrollTop).toBeGreaterThan(0);
+  expect(dark.rootOverflow).toBe('hidden');
+  const light = await content.evaluate(element => {
+    document.documentElement.classList.add('light-mode');
+    return getComputedStyle(element).scrollbarColor;
+  });
+  expect(light).not.toBe(dark.color);
+
+  await studio(page);
+  const sidebar = page.locator('.editor-sidebar .sidebar-body').first();
+  const studioDark = await sidebar.evaluate(element => ({ color: getComputedStyle(element).scrollbarColor, width: getComputedStyle(element).scrollbarWidth }));
+  expect(studioDark.width).toBe('thin');
+  expect(studioDark.color).not.toBe('auto');
+  const studioLight = await sidebar.evaluate(element => {
+    document.documentElement.classList.add('mh-light');
+    return getComputedStyle(element).scrollbarColor;
+  });
+  expect(studioLight).not.toBe(studioDark.color);
+});
+
 test('tabs support keyboard navigation and preserve each page scroll with settings accessible', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 400 });
   const raw = structuredClone(project);
@@ -64,7 +96,7 @@ test('loading, empty, zero, false and failed values remain distinct and refresh 
   await expect(page.locator('[data-status="error"]')).toContainText('Unavailable');
   await page.evaluate(() => { window.harness.integrations.GoogleSheets.getValue = async () => 4; });
   await page.getByRole('button', { name: 'Refresh values', exact: true }).click();
-  await expect(page.locator('#uiFeedback [role="alert"]')).toContainText('unknownFunction');
+  await expect(page.getByRole('button', { name: 'Refresh values', exact: true })).toHaveAttribute('title', /unknownFunction/);
   await expect(page.getByRole('button', { name: 'Refresh values', exact: true })).toBeEnabled();
   await expect(page.locator('.mh-value-content').nth(2)).toHaveText('4');
 });
@@ -115,7 +147,7 @@ test('returning to a page keeps cached values until the refresh completes and st
   await page.evaluate(() => window.refreshPromise);
   await expect(values).toHaveText(['Unavailable', '50']);
   await expect(first).toHaveAttribute('data-status', 'error');
-  await expect(page.locator('#uiFeedback [role="alert"]')).toContainText('Service unavailable');
+  await expect(page.getByRole('button', { name: 'Refresh values', exact: true })).toHaveAttribute('title', /Service unavailable/);
 
   await page.evaluate(() => { window.refreshPromise = window.harness.reloadCurrentPage(); });
   await waitReads(7);
@@ -229,15 +261,15 @@ test('actions show progress and errors, and tooltips are available from the keyb
   await run.click();
   await expect(run).toBeDisabled();
   await expect(run).toHaveAttribute('aria-busy', 'true');
-  await expect(page.locator('#uiFeedback')).toContainText('Running');
+  await expect(page.locator('#uiFeedback')).toHaveCount(0);
   await page.evaluate(() => window.completeAction(1));
   await expect(run).toBeEnabled();
-  await expect(page.locator('#uiFeedback')).toContainText('Done');
+  await expect(page.locator('#uiFeedback')).toHaveCount(0);
   await page.getByRole('button', { name: 'Fail', exact: true }).click();
-  await expect(page.locator('#uiFeedback [role="alert"]')).toContainText('Service unavailable');
+  await expect(page.getByRole('button', { name: 'Fail', exact: true })).toHaveAttribute('data-state', 'error');
+  await expect(page.getByRole('button', { name: 'Fail', exact: true })).toHaveAttribute('title', /Service unavailable/);
   await expect(page.getByRole('button', { name: 'No command', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: 'Dismiss message' }).click();
-  await expect(page.locator('#uiFeedback')).toBeHidden();
+  await expect(page.locator('#uiFeedback')).toHaveCount(0);
 });
 
 test('empty projects offer a direct route to settings', async ({ page }) => {
@@ -321,7 +353,7 @@ test('studio validates drafts inline and top-level Save commits the pending fiel
   await page.locator('#saveBtn').click();
   await expect(page.locator('#dirtyIndicator')).toHaveText('All changes saved');
   await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('com.sewef.macrohero/fullConfig/test-room')));
+  const saved = await page.evaluate(async () => (await import('/src/persistence.js')).readProject('test-room'));
   expect(saved.global.state.renamed).toEqual({ default: 1, min: 5.5, max: 10.5 });
   expect(saved.global.state.count).toBeUndefined();
 });

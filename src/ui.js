@@ -12,7 +12,6 @@ import { resolveAllPageVariables, resolveVariables } from './expressionEvaluator
 import { variableEngine } from './engines/VariableEngine.js';
 import { disposeTooltips } from './ui/tooltips.js';
 import { navigateTabs } from './ui/tabNavigation.js';
-import { beginAction, showFeedback, disposeFeedback } from './ui/feedback.js';
 import { createDebugLogger } from './debugMode.js';
 
 const logger = createDebugLogger('ui');
@@ -65,8 +64,6 @@ function createServices() {
     get globalVariables() { return globalVariables; },
     broadcastConfigUpdated,
     handleButtonClick,
-    beginAction,
-    showFeedback,
     evaluateText,
     getVariableScopes: buildVariableScopes,
     renderChildren(items = [], page, presentation = {}) {
@@ -180,14 +177,20 @@ export async function reloadCurrentPage() {
   refreshing = true;
   rememberScroll();
   const button = document.getElementById('reloadBtn');
-  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
-  const feedback = beginAction('Refresh values');
+  if (button) {
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    button.removeAttribute('data-state');
+    button.title = 'Refresh values';
+  }
   try {
     const errors = await renderPageContent(config.pages[currentPage]);
     if (errors.length) throw errors[0];
-    feedback.success();
   }
-  catch (error) { feedback.error(error); }
+  catch (error) {
+    logger.error('Failed to refresh values:', error);
+    if (button) { button.dataset.state = 'error'; button.title = `Refresh values: ${error?.message || String(error)}`; }
+  }
   finally {
     refreshing = false;
     if (button) { button.disabled = false; button.setAttribute('aria-busy', 'false'); }
@@ -232,7 +235,6 @@ export function disposeUI() {
     if (container) render(nothing, container);
   }
   disposeTooltips();
-  disposeFeedback();
   scrollPositions.clear();
   config = null;
   currentPage = null;

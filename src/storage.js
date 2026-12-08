@@ -1,334 +1,172 @@
-﻿/**
- * Centralized Storage Manager
- * Handles all localStorage operations with batching and debouncing
- * Ensures a single source of truth for persisted data
- */
+/** Runtime state cache with incremental, transactional IndexedDB persistence. */
+import { getRoomId } from './config.js';
+import { createDebugLogger } from './debugMode.js';
+import { GLOBAL_STATE_ID } from './configSchema.js';
+import { isComputed } from './variableScope.js';
+import { readRuntimeState, writeRuntimeStateChanges, mutateRuntimeState } from './persistence.js';
 
-import OBR from "@owlbear-rodeo/sdk";
-import { ensureOBRReady } from "./config.js";
-import { createDebugLogger } from "./debugMode.js";
-import { GLOBAL_STATE_ID } from "./configSchema.js";
-import { isComputed } from "./variableScope.js";
-
-// Debug mode constants
-const logger = createDebugLogger("storage");
-
-// Cache for room ID to avoid repeated lookups
-let roomIdCache = null;
-
-// In-memory cache for runtime state (maps pageId -> varName -> value)
+const logger = createDebugLogger('storage');
 let runtimeStateCache = {};
+let loaded = false;
 let pageIndexToId = new Map();
 let stateNamesByScope = null;
-
-// Batching system - accumulate changes before writing
 let pendingChanges = {};
-let storageDirty = false;
-let saveBatchTimer = null;
-const BATCH_DEBOUNCE_MS = 150; // Wait 150ms to batch multiple changes
+let saving = null;
 
-/**
- * Get room-scoped key for storing runtime state
- */
-async function getRoomScopedStateKey() {
-  if (!roomIdCache) {
-    await ensureOBRReady();
-    const roomId = (window.OBR && OBR.room && OBR.room.id)
-      ? OBR.room.id
-      : (OBR.room && typeof OBR.room.getId === 'function' 
-        ? await OBR.room.getId() 
-        : 'unknown');
-    // Keep the existing disk key so saved state survives the engine cleanup.
-    roomIdCache = `macroHero_evaluatedVariables_${roomId}`;
-  }
-  return roomIdCache;
-}
-
-/**
- * Load all runtime state from localStorage (with caching)
- * Called once at startup to prime the cache
- */
 export async function loadAllRuntimeState() {
-  const key = await getRoomScopedStateKey();
-  try {
-    const json = localStorage.getItem(key);
-    const parsed = json ? JSON.parse(json) : {};
-    runtimeStateCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    logger.log("Runtime state loaded from localStorage");
-    return runtimeStateCache;
-  } catch (error) {
-    logger.error('Error loading runtime state:', error);
-    runtimeStateCache = {};
-    return runtimeStateCache;
-  }
+  await flushPendingChanges();
+  runtimeStateCache = await readRuntimeState(await getRoomId());
+  loaded = true;
+  return runtimeStateCache;
 }
 
-/**
- * Configure page id lookup and migrate legacy page-indexed runtime state.
- * @param {Object} config - Normalized app config
- * @returns {Promise<boolean>} True when legacy state was migrated
- */
 export async function configureRuntimeStateStorage(config) {
-  pageIndexToId = new Map();
-  (config?.pages || []).forEach((page, index) => {
-    pageIndexToId.set(index, page?.id || String(index));
-  });
-
-  if (!Object.keys(runtimeStateCache).length) {
-    await loadAllRuntimeState();
-  }
-
-  let migrated = false;
-  for (const [previousId, nextId] of Object.entries(config?._migration?.pageIdRenames || {})) {
-    if (!runtimeStateCache[previousId]) continue;
-    runtimeStateCache[nextId] = {
-      ...(runtimeStateCache[nextId] || {}),
-      ...runtimeStateCache[previousId],
-    };
-    delete runtimeStateCache[previousId];
-    migrated = true;
-  }
-  for (const [legacyKey, values] of Object.entries({ ...runtimeStateCache })) {
-    if (!/^\d+$/.test(legacyKey)) continue;
-
-    const pageId = pageIndexToId.get(Number(legacyKey));
-    if (!pageId) continue;
-
-    runtimeStateCache[pageId] = {
-      ...(runtimeStateCache[pageId] || {}),
-      ...(values || {}),
-    };
-    delete runtimeStateCache[legacyKey];
-    migrated = true;
-  }
-
-  const variableRenames = config?._migration?.variableRenames;
-  if (variableRenames) {
-    migrated = migrateRuntimeVariableNames(GLOBAL_STATE_ID, variableRenames.global) || migrated;
-    for (const [pageId, renames] of Object.entries(variableRenames.pages || {})) {
-      migrated = migrateRuntimeVariableNames(pageId, renames) || migrated;
-    }
-  }
-
+  await flushPendingChanges();
+  pageIndexToId = new Map((config?.pages || []).map((page, index) => [index, page.id || String(index)]));
   stateNamesByScope = new Map([
     [GLOBAL_STATE_ID, config?.global],
     ...(config?.pages || []).map(page => [page.id, page]),
-  ].map(([key, scope]) => [
-    key, new Set(Object.keys(scope?.state || {}).filter(name => !isComputed(scope, name))),
-  ]));
+  ].map(([scopeId, scope]) => [scopeId, new Set(Object.keys(scope?.state || {}).filter(name => !isComputed(scope, name)))]));
 
-  // Old caches could contain calculated values or removed declarations.
-  // Only declared mutable state belongs in persistent runtime storage.
-  for (const [scopeKey, values] of Object.entries(runtimeStateCache)) {
-    const names = stateNamesByScope.get(scopeKey);
-    if (!names || !values || typeof values !== 'object') {
-      delete runtimeStateCache[scopeKey];
-      migrated = true;
-      continue;
-    }
-    for (const name of Object.keys(values)) {
-      if (names.has(name)) continue;
-      delete values[name];
+  const { state, changed } = await mutateRuntimeState(await getRoomId(), state => {
+    let migrated = false;
+    for (const [previous, next] of Object.entries(config?._migration?.pageIdRenames || {})) {
+      if (!state[previous]) continue;
+      state[next] = { ...(state[next] || {}), ...state[previous] };
+      delete state[previous];
       migrated = true;
     }
-  }
-
-  if (migrated) {
-    pendingChanges = { ...runtimeStateCache };
-    storageDirty = true;
-    await flushPendingChanges();
-    logger.log("Migrated runtime state from page indexes to page ids");
-  }
-
-  return migrated;
-}
-
-function migrateRuntimeVariableNames(scopeKey, renames = {}) {
-  const values = runtimeStateCache[scopeKey];
-  if (!values || typeof values !== "object") return false;
-  let migrated = false;
-  for (const [previousName, nextName] of Object.entries(renames || {})) {
-    if (!Object.prototype.hasOwnProperty.call(values, previousName)) continue;
-    if (!Object.prototype.hasOwnProperty.call(values, nextName)) {
-      values[nextName] = values[previousName];
+    for (const [previous, values] of Object.entries({ ...state })) {
+      if (!/^\d+$/.test(previous)) continue;
+      const next = pageIndexToId.get(Number(previous));
+      if (!next) continue;
+      state[next] = { ...(state[next] || {}), ...values };
+      delete state[previous];
+      migrated = true;
     }
-    delete values[previousName];
-    migrated = true;
-  }
-  return migrated;
+    const renames = config?._migration?.variableRenames;
+    if (renames) {
+      migrated = renameVariables(state[GLOBAL_STATE_ID], renames.global) || migrated;
+      for (const [scopeId, names] of Object.entries(renames.pages || {})) {
+        migrated = renameVariables(state[scopeId], names) || migrated;
+      }
+    }
+    for (const [scopeId, values] of Object.entries(state)) {
+      const names = stateNamesByScope.get(scopeId);
+      if (!names) { delete state[scopeId]; migrated = true; continue; }
+      for (const name of Object.keys(values)) {
+        if (names.has(name)) continue;
+        delete values[name];
+        migrated = true;
+      }
+    }
+    return migrated;
+  });
+  runtimeStateCache = state;
+  loaded = true;
+  return changed;
 }
 
-function resolveStateScopeKey(pageRef) {
-  if (typeof pageRef === "number") {
-    return pageIndexToId.get(pageRef) || String(pageRef);
+function renameVariables(values, renames = {}) {
+  if (!values) return false;
+  let changed = false;
+  for (const [previous, next] of Object.entries(renames || {})) {
+    if (!Object.hasOwn(values, previous)) continue;
+    if (!Object.hasOwn(values, next)) values[next] = values[previous];
+    delete values[previous];
+    changed = true;
   }
-  return String(pageRef);
+  return changed;
 }
 
-/**
- * Load runtime state for a specific page
- */
+function scopeKey(pageRef) {
+  return typeof pageRef === 'number' ? (pageIndexToId.get(pageRef) || String(pageRef)) : String(pageRef);
+}
+
 export async function loadRuntimeStateForPage(pageRef) {
-  // Ensure cache is primed
-  if (!Object.keys(runtimeStateCache).length) {
-    await loadAllRuntimeState();
-  }
-  return runtimeStateCache[resolveStateScopeKey(pageRef)] || {};
+  if (!loaded) await loadAllRuntimeState();
+  return runtimeStateCache[scopeKey(pageRef)] || {};
 }
 
-/**
- * Get runtime state directly from cache
- */
-export function getRuntimeStateValue(pageRef, varName) {
-  return runtimeStateCache[resolveStateScopeKey(pageRef)]?.[varName];
+export function getRuntimeStateValue(pageRef, name) {
+  return runtimeStateCache[scopeKey(pageRef)]?.[name];
 }
 
-/**
- * Update a variable and queue it for saving
- * This batches multiple updates into a single localStorage write
- */
-export async function updateRuntimeState(pageRef, varName, value) {
-  const scopeKey = resolveStateScopeKey(pageRef);
-  if (!stateNamesByScope?.get(scopeKey)?.has(varName)) {
-    throw new Error(`State not declared: ${scopeKey}.${varName}`);
-  }
+export async function updateRuntimeState(pageRef, name, value) {
+  const scope = scopeKey(pageRef);
+  if (!stateNamesByScope?.get(scope)?.has(name)) throw new Error(`State not declared: ${scope}.${name}`);
+  const snapshot = structuredClone(value);
+  (runtimeStateCache[scope] ||= {})[name] = snapshot;
+  (pendingChanges[scope] ||= {})[name] = snapshot;
+  // Start immediately and await the commit. There is no unload-time debounce gap.
+  // Updates received together or during an active write share the save queue.
+  await flushPendingChanges();
+}
 
-  // Update in-memory cache immediately
-  if (!runtimeStateCache[scopeKey]) {
-    runtimeStateCache[scopeKey] = {};
+export async function flushPendingChanges() {
+  if (saving) {
+    await saving;
+    return flushPendingChanges();
   }
-  runtimeStateCache[scopeKey][varName] = value;
-  
-  // Track the change for batching
-  if (!pendingChanges[scopeKey]) {
-    pendingChanges[scopeKey] = {};
-  }
-  pendingChanges[scopeKey][varName] = value;
-  storageDirty = true;
-  
-  // Schedule a batched write
-  await scheduleBatchSave();
-  
-  logger.log(`State queued: ${scopeKey}.${varName}`);
+  if (!Object.keys(pendingChanges).length) return;
+  const task = (async () => {
+    const roomId = await getRoomId();
+    while (Object.keys(pendingChanges).length) {
+      const changes = pendingChanges;
+      pendingChanges = {};
+      try {
+        await writeRuntimeStateChanges(roomId, changes);
+      } catch (error) {
+        // Newer queued values win when a failed transaction is retried.
+        for (const [scope, values] of Object.entries(changes)) {
+          pendingChanges[scope] = { ...values, ...(pendingChanges[scope] || {}) };
+        }
+        throw error;
+      }
+    }
+  })();
+  saving = task;
+  try { await task; }
+  finally { if (saving === task) saving = null; }
+  if (Object.keys(pendingChanges).length) await flushPendingChanges();
 }
 
 export async function renameRuntimeStatePageScope(previousId, nextId) {
   if (!previousId || !nextId || previousId === nextId) return false;
-  if (!Object.keys(runtimeStateCache).length) await loadAllRuntimeState();
-  if (!runtimeStateCache[previousId]) return false;
-  runtimeStateCache[nextId] = {
-    ...(runtimeStateCache[nextId] || {}),
-    ...runtimeStateCache[previousId],
-  };
-  delete runtimeStateCache[previousId];
+  await flushPendingChanges();
+  const { state, changed } = await mutateRuntimeState(await getRoomId(), state => {
+    if (!state[previousId]) return false;
+    state[nextId] = { ...(state[nextId] || {}), ...state[previousId] };
+    delete state[previousId];
+    return true;
+  });
+  runtimeStateCache = state;
+  loaded = true;
   if (stateNamesByScope?.has(previousId)) {
     stateNamesByScope.set(nextId, stateNamesByScope.get(previousId));
     stateNamesByScope.delete(previousId);
   }
-  for (const [index, pageId] of pageIndexToId) {
-    if (pageId === previousId) pageIndexToId.set(index, nextId);
-  }
-  pendingChanges = { ...runtimeStateCache };
-  storageDirty = true;
-  await flushPendingChanges();
-  logger.log(`Runtime state scope renamed: ${previousId} -> ${nextId}`);
-  return true;
+  for (const [index, id] of pageIndexToId) if (id === previousId) pageIndexToId.set(index, nextId);
+  return changed;
 }
 
-/**
- * Schedule a batched save operation
- * Multiple variable updates get coalesced into a single localStorage write
- */
-async function scheduleBatchSave() {
-  // Clear existing timer if any
-  if (saveBatchTimer) {
-    clearTimeout(saveBatchTimer);
-  }
-  
-  // Schedule new timer
-  saveBatchTimer = setTimeout(async () => {
-    if (!storageDirty) {
-      return;
-    }
-    
-    try {
-      const key = await getRoomScopedStateKey();
-      const json = JSON.stringify(runtimeStateCache);
-      localStorage.setItem(key, json);
-      const sizeKB = (new Blob([json]).size / 1024).toFixed(2);
-      logger.log(`Batch saved runtime state (${sizeKB}KB)`);
-      
-      // Clear pending changes after successful save
-      pendingChanges = {};
-      storageDirty = false;
-    } catch (error) {
-      logger.error('Error during batch save:', error);
-      // Keep pending changes for retry
-    }
-    
-    saveBatchTimer = null;
-  }, BATCH_DEBOUNCE_MS);
-}
-
-/**
- * Force immediate save of all pending changes
- * Called when page is unloading or config is being saved
- */
-export async function flushPendingChanges() {
-  if (saveBatchTimer) {
-    clearTimeout(saveBatchTimer);
-    saveBatchTimer = null;
-  }
-  
-  if (!storageDirty) {
-    logger.log("No pending changes to flush");
-    return;
-  }
-  
-  try {
-    const key = await getRoomScopedStateKey();
-    const json = JSON.stringify(runtimeStateCache);
-    localStorage.setItem(key, json);
-    const sizeKB = (new Blob([json]).size / 1024).toFixed(2);
-    logger.log(`Flushed runtime state (${sizeKB}KB)`);
-    pendingChanges = {};
-    storageDirty = false;
-  } catch (error) {
-    logger.error('Error flushing changes:', error);
-  }
-}
-
-/**
- * Clear all persisted state (resets to defaults)
- */
 export async function clearAllRuntimeState() {
+  await flushPendingChanges();
+  await mutateRuntimeState(await getRoomId(), state => {
+    for (const scope of Object.keys(state)) delete state[scope];
+    return true;
+  });
   runtimeStateCache = {};
-  pendingChanges = {};
-  storageDirty = false;
-  if (saveBatchTimer) clearTimeout(saveBatchTimer);
-  saveBatchTimer = null;
-  
-  try {
-    const key = await getRoomScopedStateKey();
-    localStorage.removeItem(key);
-    logger.log("All runtime state cleared");
-  } catch (error) {
-    logger.error('Error clearing variables:', error);
-  }
+  loaded = true;
+  logger.log('Runtime state cleared from IndexedDB');
 }
 
-/**
- * Get cache statistics for debugging
- */
 export function getStorageStats() {
-  const totalVars = Object.values(runtimeStateCache).reduce((sum, page) => sum + Object.keys(page).length, 0);
-  const pendingCount = Object.values(pendingChanges).reduce((sum, page) => sum + Object.keys(page).length, 0);
-  
   return {
-    totalVariables: totalVars,
+    backend: 'indexeddb',
+    totalVariables: Object.values(runtimeStateCache).reduce((sum, values) => sum + Object.keys(values).length, 0),
     pageCount: Object.keys(runtimeStateCache).length,
-    pendingChanges: pendingCount,
-    isSaving: saveBatchTimer !== null
+    pendingChanges: Object.values(pendingChanges).reduce((sum, values) => sum + Object.keys(values).length, 0),
+    isSaving: saving !== null,
   };
 }
-

@@ -74,7 +74,9 @@ export class UIComponent {
 
   handleError(context, error) {
     logger.error(`[${context}]`, error);
-    if (!this.disposed) this.services.showFeedback?.(`${context} — ${error?.message || String(error)}`, 'error');
+    if (!this.disposed && this.element) {
+      this.element.setAttribute('title', `${context}: ${error?.message || String(error)}`);
+    }
   }
 
   variableChanged() {}

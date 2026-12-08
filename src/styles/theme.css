@@ -8,8 +8,6 @@
   -moz-osx-font-smoothing: grayscale;
 
   color: #f4f5f7;
-  overflow-x: hidden;
-  overflow-y: scroll;
 
   --mh-bg: rgba(10, 12, 16, 0.86);
   --mh-surface: rgba(18, 21, 27, 0.94);

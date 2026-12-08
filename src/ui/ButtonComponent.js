@@ -6,7 +6,7 @@ export class ButtonComponent extends UIComponent {
   constructor(...args) {
     super(...args);
     this.busy = false;
-    this.failed = false;
+    this.error = null;
   }
 
   render() {
@@ -23,8 +23,8 @@ export class ButtonComponent extends UIComponent {
     return html`<button type="button"
       class=${matrix ? `mh-action mh-matrix-button ${this.presentation.rectangle ? 'mh-matrix-button--rect' : ''}` : 'mh-action mh-layout-button'}
       style=${this.styles(styles)} ${ref(this.attachRoot)}
-      data-variant=${item.variant || 'default'} data-state=${this.busy ? 'loading' : this.failed ? 'error' : 'idle'}
-      title=${!actionable ? 'No action configured' : ''}
+      data-variant=${item.variant || 'default'} data-state=${this.busy ? 'loading' : this.error ? 'error' : 'idle'}
+      title=${this.error || (!actionable ? 'No action configured' : '')}
       ?disabled=${this.busy || !actionable} aria-busy=${this.busy ? 'true' : 'false'}
       @click=${() => this.runCommands(item.onclick)}
       @contextmenu=${event => {
@@ -41,18 +41,16 @@ export class ButtonComponent extends UIComponent {
   async runCommands(commands) {
     if (!commands?.length || this.busy) return;
     this.busy = true;
-    this.failed = false;
+    this.error = null;
     this.requestUpdate();
     const label = this.text(this.item.label ?? 'Action');
-    const feedback = this.services.beginAction?.(label);
     try {
       await this.services.handleButtonClick(commands, this.page, this.services.globalVariables,
         null, this.page._pageIndex ?? 0);
       // State writes are already persisted by the executor. A button does not
       // change the project definition and must not serialize it on each click.
       await this.services.broadcastConfigUpdated();
-      feedback?.success();
-    } catch (error) { this.failed = true; this.handleError(label, error); }
+    } catch (error) { this.error = error?.message || String(error); this.handleError(label, error); }
     finally { this.busy = false; this.requestUpdate(); }
   }
 

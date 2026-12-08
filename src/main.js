@@ -1,7 +1,6 @@
 import OBR from "@owlbear-rodeo/sdk";
 import { html, render } from 'lit';
-import { showFeedback } from './ui/feedback.js';
-import { openConfigModal, loadConfig, loadConfigFromLocalStorage } from "./config.js";
+import { openConfigModal, loadConfig, loadStoredConfig } from "./config.js";
 import { initUI, updateConfig, setGlobalVariables, reloadCurrentPage, disposeUI } from "./ui.js";
 import { resolveVariables } from "./expressionEvaluator.js";
 import { initializeExpressions } from "./expressionHelpers.js";
@@ -37,16 +36,25 @@ function applyTheme(theme) {
 }
 
 async function openSettings() {
+  const button = document.getElementById('configBtn');
+  if (button) { button.removeAttribute('data-state'); button.title = 'Settings'; }
   try { await openConfigModal(() => window.location.reload()); }
-  catch (error) { showFeedback(`Could not open settings: ${error.message}`, 'error'); }
+  catch (error) {
+    logger.error('Could not open settings:', error);
+    if (button) { button.dataset.state = 'error'; button.title = `Could not open settings: ${error?.message || String(error)}`; }
+  }
 }
 document.getElementById("configBtn").onclick = openSettings;
 document.getElementById("reloadBtn").onclick = reloadCurrentPage;
 
-// Ensure pending localStorage changes are saved before page unloads
-window.addEventListener('beforeunload', async () => {
+function flushState() {
+  return flushPendingChanges().catch(error => logger.error('Could not persist pending state:', error));
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flushState(); });
+window.addEventListener('pagehide', flushState);
+window.addEventListener('beforeunload', () => {
   disposeUI();
-  await flushPendingChanges();
+  void flushState();
   // Also clean up broadcast subscriptions
   broadcastUnsubs.forEach(unsub => { try { unsub?.(); } catch (e) { /* ignore */ } });
 });
@@ -164,19 +172,19 @@ OBR.onReady(async () => {
         initializeExpressions({ apiKey });
       }
 
-      // If the modal sent a small flag, load full config from room-scoped localStorage
+      // If the modal sent a small flag, load the project from IndexedDB
       let newConfig = event.data;
       if (event.data && (event.data.savedFromModal || event.data.savedFromUI)) {
         try {
-          const cfg = await loadConfigFromLocalStorage();
+          const cfg = await loadStoredConfig();
           if (cfg) {
             newConfig = cfg;
           } else {
-            logger.warn("Config not found in localStorage after save");
+            logger.warn("Config not found in IndexedDB after save");
             return;
           }
         } catch (err) {
-          logger.error('Failed to load config from localStorage:', err);
+          logger.error('Failed to load config from IndexedDB:', err);
           return;
         }
       }

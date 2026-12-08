@@ -4,12 +4,11 @@ import { configureRuntimeStateStorage, loadAllRuntimeState, flushPendingChanges 
 import { createDebugLogger } from "./debugMode.js";
 import { loadConfigFile } from "./configLoader.js";
 import { deepClone } from "./utils.js";
-import { CONFIG_SCHEMA_VERSION, normalizeConfig, prepareConfigForSave } from "./configSchema.js";
+import { CONFIG_SCHEMA_VERSION, normalizeConfig } from "./configSchema.js";
 
 import { mergeRuntimeStateIntoConfig } from "./variableScope.js";
+import { readProject, writeProject } from './persistence.js';
 
-export const STORAGE_KEY = "com.sewef.macrohero/playerConfigs";
-export const LOCAL_STORAGE_CONFIG_KEY = "com.sewef.macrohero/fullConfig";
 export const MODAL_LABEL = "macrohero.config";
 
 // Debug logger
@@ -80,39 +79,16 @@ async function getPlayerId() {
 // Export for use in other modules
 export { ensureOBRReady };
 
-// Helper to build a room-scoped localStorage key.
-// Uses `OBR.room.id` when available so configs are stored per-room
-async function getRoomScopedLocalStorageKey() {
-    try {
-        // Ensure SDK is ready so OBR.room.id is populated
-        await ensureOBRReady();
-        const roomId = (OBR.room && OBR.room.id) ? OBR.room.id : (OBR.room && typeof OBR.room.getId === 'function' ? await OBR.room.getId() : 'unknown');
-        return `${LOCAL_STORAGE_CONFIG_KEY}/${roomId}`;
-    } catch (e) {
-        logger.warn("Could not determine room ID, using fallback");
-        return `${LOCAL_STORAGE_CONFIG_KEY}/unknown`;
-    }
+export async function getRoomId() {
+    await ensureOBRReady();
+    return OBR.room?.id || (typeof OBR.room?.getId === 'function' ? await OBR.room.getId() : 'unknown');
 }
 
-// Clean runtime-only fields from a config object before serializing/saving.
-// Removes `_resolvedGlobal` and any `page._resolved` entries to avoid
-// persisting runtime caches/state.
-export function cleanConfigForSave(cfg) {
-    if (!cfg) return cfg;
-    return prepareConfigForSave(cfg);
-}
-
-// Helper to save full config to localStorage (room-scoped)
-// This preserves the entire config including external/calculated variable definitions
-export async function saveConfigToLocalStorage(cfg) {
+// Store definitions by room and page; runtime values are stored separately.
+export async function saveStoredConfig(cfg) {
     try {
-        // Clean runtime-only fields before serializing to localStorage
-        const cleaned = cleanConfigForSave(cfg);
-        const configJson = JSON.stringify(cleaned);
-        const key = await getRoomScopedLocalStorageKey();
-        localStorage.setItem(key, configJson);
-        const sizeKB = (new Blob([configJson]).size / 1024).toFixed(2);
-        logger.log(`Saved to storage (${sizeKB} KB)`);
+        await writeProject(await getRoomId(), cfg);
+        logger.log('Configuration committed to IndexedDB');
         return true;
     } catch (error) {
         logger.error('Error saving to storage:', error);
@@ -120,27 +96,16 @@ export async function saveConfigToLocalStorage(cfg) {
     }
 }
 
-// Helper to load full config from localStorage
-export async function loadConfigFromLocalStorage() {
-    try {
-        const key = await getRoomScopedLocalStorageKey();
-        const configJson = localStorage.getItem(key);
-        if (configJson) {
-            const cfg = normalizeConfig(JSON.parse(configJson));
-            logger.log("Loaded from storage");
-            return cfg;
-        }
-    } catch (error) {
-        logger.error('Error loading from storage:', error);
-    }
-    return null;
+export async function loadStoredConfig() {
+    const config = await readProject(await getRoomId());
+    return config ? normalizeConfig(config) : null;
 }
 
 // Restore only mutable values; defaults and computed expressions stay in config.
 export async function restoreRuntimeState(config) {
     await flushPendingChanges();
-    const runtimeState = await loadAllRuntimeState();
     const migrated = await configureRuntimeStateStorage(config);
+    const runtimeState = await loadAllRuntimeState();
     mergeRuntimeStateIntoConfig(config, runtimeState);
     return migrated;
 }
@@ -161,8 +126,7 @@ export const defaultConfig = {
 
 // --------------------------------------
 // LOAD CONFIG
-// Loads config from ROOM metadata (persists across page reloads)
-// Stores config per-player using player ID as the key
+// Loads the room-scoped IndexedDB project, then bundled defaults if none exists.
 // MUST be called after OBR.onReady()
 // --------------------------------------
 export async function loadConfig() {
@@ -173,17 +137,13 @@ export async function loadConfig() {
         const playerId = await getPlayerId();
         logger.log(`Loading for player: ${playerId}`);
         
-        // Get room metadata (persists across page reloads)
-        const roomMetadata = await OBR.room.getMetadata();
-        logger.log(`Room metadata keys: ${Object.keys(roomMetadata).join(", ")}`);
-        
-        // Start with full config from room-scoped localStorage.
+        // Start with the project from room-scoped IndexedDB storage.
         // If not found, try to load the bundled JSON config shipped with the extension.
         // Fallback to the in-code `defaultConfig` if that fails.
-        const localStorageConfig = await loadConfigFromLocalStorage();
+        const storedConfig = await loadStoredConfig();
         let config;
-        if (localStorageConfig) {
-            config = deepClone(localStorageConfig);
+        if (storedConfig) {
+            config = deepClone(storedConfig);
         } else {
             // In Vite, public files are served at the root during dev and at build output root in production
             const tryPaths = [
@@ -205,7 +165,7 @@ export async function loadConfig() {
             if (packaged) {
                 config = deepClone(packaged);
                 try {
-                    await saveConfigToLocalStorage(config);
+                    await saveStoredConfig(config);
                     logger.log("Persisted packaged config to storage");
                 } catch (e) {
                     logger.warn('Failed to persist packaged config to storage', e);
@@ -230,7 +190,7 @@ export async function loadConfig() {
 
         if (configMigrated || runtimeStateMigrated) {
             try {
-                await saveConfigToLocalStorage(config);
+                await saveStoredConfig(config);
                 logger.log("Persisted migrated config to storage");
             } catch (e) {
                 logger.warn('Failed to persist migrated config', e);
@@ -240,33 +200,26 @@ export async function loadConfig() {
         return config;
     } catch (error) {
         logger.error('Error loading config:', error);
-        return normalizeConfig(defaultConfig);
+        throw error;
     }
 }
 
 // --------------------------------------
 // SAVE CONFIG
-// Saves ONLY local variable values to ROOM metadata (persists across page reloads)
-// This dramatically reduces storage size by skipping external/calculated variables
-// Stores per-player using player ID as the key
+// Saves room-scoped project definitions to IndexedDB.
 // MUST be called after OBR.onReady()
-// NOTE: Room metadata is shared, so we namespace by player ID to avoid conflicts
-// Also supports multiple extensions by using reverse domain notation
-// WARNING: This modifies the room's shared metadata - other extensions may also store data here
-// See: https://docs.owlbear.rodeo/extensions/reference/sdk for metadata best practices
 // --------------------------------------
 export async function saveConfig(cfg) {
     try {
-        // Ensure OBR is ready before accessing metadata
+        // Ensure OBR is ready before selecting the room.
         await ensureOBRReady();
         
         const playerId = await getPlayerId();
         logger.log(`Saving for player: ${playerId}`);
         
-        // Save full config to room-scoped localStorage (clean runtime fields first)
-        if (!await saveConfigToLocalStorage(cfg)) throw new Error('Could not save the configuration to local storage.');
+        // Save project definitions to IndexedDB (runtime values stay separate)
+        if (!await saveStoredConfig(cfg)) throw new Error('Could not save the configuration to IndexedDB.');
         
-        // No longer saving evaluated variable values to room metadata
         return true;
     } catch (error) {
         logger.error('Error saving config:', error);
