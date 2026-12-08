@@ -6,15 +6,15 @@
  * - computed: derived expressions
  * - layout: UI components
  *
- * `variables` is rebuilt from state/computed for runtime compatibility.
+ * These declarations are also used directly by the runtime.
  */
 
 import { addTrackedListener, dedentCommandList } from './utils.js';
-import { buildVariablesFromStateComputed, normalizePageId } from '../configSchema.js';
+import { normalizePageId } from '../configSchema.js';
 import { deepClone } from '../utils.js';
 import { enhanceCodeEditors } from './codeEditors.js';
 import { parseMd } from '../ui/markdownUtils.js';
-import { renameEvaluatedPageScope } from '../storage.js';
+import { renameRuntimeStatePageScope } from '../storage.js';
 
 let _config = null;
 let _selectedPageIndex = null;
@@ -98,7 +98,6 @@ export function rerenderEditor(config) {
 
 export function buildConfigFromEditor() {
   _syncGlobalFields();
-  _syncAllRuntimeVariables();
   return {
     schemaVersion: _config.schemaVersion,
     global: deepClone(_config.global || {}),
@@ -368,7 +367,7 @@ function _ensureConfigShape() {
   if (!_config.global) _config.global = {};
   if (!_config.global.state) _config.global.state = {};
   if (!_config.global.computed) _config.global.computed = {};
-  _syncRuntimeVariables(_config.global);
+  delete _config.global.variables;
 
   if (!Array.isArray(_config.pages)) _config.pages = [];
   _config.pages.forEach((page, index) => {
@@ -377,19 +376,10 @@ function _ensureConfigShape() {
     page.id = _uniquePageId(normalizePageId(page.id, `page_${index + 1}`), page);
     if (!page.state) page.state = {};
     if (!page.computed) page.computed = {};
+    delete page.variables;
     if (!Array.isArray(page.hooks)) page.hooks = [];
     if (!Array.isArray(page.layout)) page.layout = [];
-    _syncRuntimeVariables(page);
   });
-}
-
-function _syncRuntimeVariables(scope) {
-  scope.variables = buildVariablesFromStateComputed(scope);
-}
-
-function _syncAllRuntimeVariables() {
-  _syncRuntimeVariables(_config.global);
-  (_config.pages || []).forEach(_syncRuntimeVariables);
 }
 
 function _syncGlobalFields() {
@@ -696,7 +686,7 @@ export function renderPagePanel(pageIndex) {
     const nextId = _uniquePageId(normalizePageId(e.target.value, page.id || `page_${pageIndex + 1}`), page);
     if (previousId !== nextId) {
       _renamePageIdReferences(previousId, nextId);
-      await renameEvaluatedPageScope(previousId, nextId).catch(() => false);
+      await renameRuntimeStatePageScope(previousId, nextId).catch(() => false);
     }
     page.id = nextId;
     e.target.value = page.id;
@@ -2047,7 +2037,6 @@ function _saveVariableFromInspector() {
     scope.state[nextName] = entry;
   }
 
-  _syncRuntimeVariables(scope);
   _selection = { kind: 'variable', owner, varKind, name: nextName };
   _notify();
   renderSidebar();
@@ -2064,7 +2053,6 @@ function _deleteVariable(owner, kind, name) {
   if (!confirm(warning)) return;
   const scope = _getScope(owner);
   delete scope[kind][name];
-  _syncRuntimeVariables(scope);
   _selection = owner === 'global' ? { kind: 'variables' } : { kind: 'page-variables' };
   _notify();
   renderSidebar();
@@ -2148,7 +2136,6 @@ function _addPage() {
     label: 'New Page',
     state: {},
     computed: {},
-    variables: {},
     hooks: [],
     layout: [],
   };
@@ -2871,7 +2858,6 @@ function _truncate(str, len) {
 }
 
 function _notify() {
-  _syncAllRuntimeVariables();
   _recordHistory();
   _updateValidationUI();
   if (_onConfigChange) _onConfigChange(_config);

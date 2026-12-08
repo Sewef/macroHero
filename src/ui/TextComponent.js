@@ -9,6 +9,7 @@
  * ${varName} expressions are substituted before parsing, and re-evaluated live.
  */
 
+import { getVariableNames } from "../variableScope.js";
 import { UIComponent } from "./UIComponent.js";
 import { parseMd, sanitizeHtml, MD_PATTERN } from "./markdownUtils.js";
 
@@ -19,11 +20,11 @@ function substituteVars(str, resolved, page, globalValues, config) {
     Object.keys(globalValues || {}).map(name => [name, globalValues[name]])
   );
   const Page = Object.fromEntries(
-    Object.keys(page?.variables || {}).map(name => [name, page?._resolved?.[name] ?? resolved[name]])
+    getVariableNames(page).map(name => [name, page?._resolved?.[name]])
   );
   const Pages = Object.fromEntries((config?.pages || []).map((candidate, pageIndex) => [
     candidate.id || `page_${pageIndex + 1}`,
-    Object.fromEntries(Object.keys(candidate.variables || {}).map(name => [name, candidate?._resolved?.[name]])),
+    Object.fromEntries(getVariableNames(candidate).map(name => [name, candidate?._resolved?.[name]])),
   ]));
   return str.replace(/\$\{([^{}]+)\}/g, (placeholder, expression) => {
     try {

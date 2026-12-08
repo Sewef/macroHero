@@ -7,6 +7,8 @@ import { createDebugLogger } from "./debugMode.js";
 import { variableStore } from "./stores/VariableStore.js";
 import { ComponentRegistry } from "./ui/ComponentRegistry.js";
 
+import { getVariableNames, hasVariable, isComputed } from "./variableScope.js";
+
 // Debug logger
 const logger = createDebugLogger('ui');
 
@@ -19,7 +21,7 @@ let renderedExpressionElements = []; // Array of { element, item, page } for tit
 let renderCycle = 0; // Incremented for each page render to ignore stale async work
 
 import OBR from "@owlbear-rodeo/sdk";
-import { saveConfig } from "./config.js";
+import { saveConfig, restoreRuntimeState } from "./config.js";
 import { handleButtonClick } from "./executor.js";
 import { resolveAllPageVariables, resolveVariables, getDependentVariables, evaluateExpression } from "./expressionEvaluator.js";
 import { eventBus } from "./events/EventBus.js";
@@ -49,7 +51,7 @@ export function initUI(cfg) {
   selectFirstPage();
   // Once initial UI is rendered, remove the loading overlay
   hideLoadingOverlay();
-  
+
   // Listen for variable updates from VariableStore and update UI
   eventBus.on('store:variableResolved', (varName, value, pageIndex) => {
     logger.log('Variable updated:', varName, '=', value);
@@ -103,15 +105,15 @@ export function setGlobalVariables(vars) {
 
 function renderPageButtons() {
   const bar = document.getElementById("pageBar");
-  
+
   // Only update attributes and classes on existing buttons instead of rebuilding
   const existingButtons = bar.querySelectorAll('button.tab');
-  
+
   if (!config.pages?.length) {
     bar.innerHTML = "<i>No pages</i>";
     return;
   }
-  
+
   // If buttons already exist and count matches, just update their state
   if (existingButtons.length === config.pages.length) {
     existingButtons.forEach((btn, index) => {
@@ -170,8 +172,7 @@ function selectFirstPage() {
 export async function reloadCurrentPage() {
   if (currentPage !== null && config?.pages?.[currentPage]) {
     const page = config.pages[currentPage];
-    // Force reset resolved variables so they get re-evaluated on reload
-    page._resolved = {};
+    // Re-evaluate visible computed expressions while retaining current state.
     await renderPageContent(page);
   }
 }
@@ -185,7 +186,7 @@ function collectLayoutVariableTargets(page, pageIndex) {
   const addExpressionReferences = value => {
     if (typeof value !== 'string') return;
     for (const match of value.matchAll(/\bPage\.([A-Za-z_$][A-Za-z0-9_$]*)/g)) {
-      if (!(match[1] in (page.variables || {}))) continue;
+      if (!hasVariable(page, match[1])) continue;
       localVariables.add(match[1]);
       targets.add(`${pageKey}.${match[1]}`);
     }
@@ -198,7 +199,7 @@ function collectLayoutVariableTargets(page, pageIndex) {
 
   const visit = item => {
     if (!item || typeof item !== 'object') return;
-    if (typeof item.var === 'string' && item.var in (page.variables || {})) {
+    if (typeof item.var === 'string' && hasVariable(page, item.var)) {
       localVariables.add(item.var);
       targets.add(`${pageKey}.${item.var}`);
     }
@@ -219,24 +220,24 @@ async function renderPageContent(page) {
     page._pageIndex = pageIndex;
     variableStore.setCurrentPage(pageIndex);
   }
-  
+
   // Clear previous element maps
   renderedValueElements = {};
   renderedCheckboxElements = {};
   renderedExpressionElements = [];
 
-  // Initialize _resolved with global variables
-  if (!page._resolved) {
-    page._resolved = { ...globalVariables };
-  } else {
-    // Merge in any new global variables
-    page._resolved = { ...globalVariables, ...page._resolved };
-  }
+  // Seed the page from current state and previously resolved computed values.
+  const localValues = variableStore.getPageVariablesResolved(pageIndex);
+  page._resolved = Object.fromEntries(
+    getVariableNames(page)
+      .filter(name => !isComputed(page, name) || localValues[name] !== undefined)
+      .map(name => [name, localValues[name]])
+  );
 
   // IMMEDIATE RENDER: Build and display content right away with default/loading values
   // This allows the page to be visible instantly, even if variables are still resolving
   const tempContainer = document.createElement('div');
-  
+
   if (page.layout && Array.isArray(page.layout)) {
     renderLayout(tempContainer, page.layout, page);
   } else {
@@ -244,7 +245,7 @@ async function renderPageContent(page) {
     emptyMsg.textContent = "No layout defined for this page";
     tempContainer.appendChild(emptyMsg);
   }
-  
+
   // Replace content in one atomic operation to minimize visual disruption
   container.innerHTML = "";
   // Transfer all children from temp to container
@@ -254,33 +255,31 @@ async function renderPageContent(page) {
 
   // BACKGROUND RESOLUTION: only resolve variables used by the visible layout.
   // Commands remain lazy and resolve their own references when invoked.
-  if (page.variables && Object.keys(page.variables).length > 0) {
-    const { targets, localVariables: varsToResolve } = collectLayoutVariableTargets(page, pageIndex);
-    
-    // Resolve local bindings and direct Pages references used by visible text.
-    if (targets.size > 0) {
-      const resolutionVersion = page._variablesVersion || 0;
+  const { targets, localVariables: varsToResolve } = collectLayoutVariableTargets(page, pageIndex);
 
-      // The targeted cross-page graph also handles local Page dependencies.
-      resolveAllPageVariables(config, globalVariables, targets)
-        .then(pages => {
-          if ((page._variablesVersion || 0) !== resolutionVersion) return;
-          const pageKey = page.id || `page_${pageIndex + 1}`;
-          const allResolved = pages[pageKey] || {};
-          for (const varName of varsToResolve) {
-            if (varName in allResolved) {
-              page._resolved[varName] = allResolved[varName];
-              if (isCurrentRender(page, pageIndex, cycle)) {
-                updateRenderedValue(varName, allResolved[varName], pageIndex);
-              }
+  // Resolve local bindings and direct Pages references used by visible text.
+  if (targets.size > 0) {
+    const resolutionVersion = page._variablesVersion || 0;
+
+    // The targeted cross-page graph also handles local Page dependencies.
+    resolveAllPageVariables(config, globalVariables, targets)
+      .then(pages => {
+        if ((page._variablesVersion || 0) !== resolutionVersion) return;
+        const pageKey = page.id || `page_${pageIndex + 1}`;
+        const allResolved = pages[pageKey] || {};
+        for (const varName of varsToResolve) {
+          if (varName in allResolved) {
+            page._resolved[varName] = allResolved[varName];
+            if (isCurrentRender(page, pageIndex, cycle)) {
+              updateRenderedValue(varName, allResolved[varName], pageIndex);
             }
           }
-          logger.log("Visible variable resolution complete");
-        })
-        .catch(err => {
-          logger.error('Error during variable resolution:', err);
-        });
-    }
+        }
+        logger.log("Visible variable resolution complete");
+      })
+      .catch(err => {
+        logger.error('Error during variable resolution:', err);
+      });
   }
 }
 
@@ -298,7 +297,8 @@ export function updateRenderedValue(varName, value, pageIndex = null) {
     return;
   }
 
-  const entry = renderedValueElements[varName];
+  const shadowedGlobal = pageIndex === null && hasVariable(config?.pages?.[currentPage], varName);
+  const entry = shadowedGlobal ? null : renderedValueElements[varName];
   // Support both single element (legacy) and array (for multiple counters sharing a variable)
   const elements = Array.isArray(entry) ? entry : (entry ? [entry] : []);
 
@@ -330,7 +330,7 @@ export function updateRenderedValue(varName, value, pageIndex = null) {
   }
 
   // Update checkboxes for this variable (supports multiple sharing the same variable)
-  const checkboxEntry = renderedCheckboxElements[varName];
+  const checkboxEntry = shadowedGlobal ? null : renderedCheckboxElements[varName];
   const checkboxes = Array.isArray(checkboxEntry) ? checkboxEntry : (checkboxEntry ? [checkboxEntry] : []);
   for (const checkbox of checkboxes) {
     checkbox.checked = Boolean(value);
@@ -340,11 +340,11 @@ export function updateRenderedValue(varName, value, pageIndex = null) {
   for (const entry of renderedExpressionElements) {
     try {
       if (!entry || !entry.item || !entry.element) continue;
-      
-      const hasPlaceholders = (entry.item.label && entry.item.label.includes('{')) || 
-                             (entry.item.text && entry.item.text.includes('{')) || 
+
+      const hasPlaceholders = (entry.item.label && entry.item.label.includes('{')) ||
+                             (entry.item.text && entry.item.text.includes('{')) ||
                              (entry.item.content && entry.item.content.includes('{'));
-      
+
       if (hasPlaceholders) {
         const resolvedVars = { ...globalVariables, ...(entry.page?._resolved || {}) };
         if (typeof entry.updateFn === 'function') {
@@ -377,20 +377,20 @@ export function updateRenderedValue(varName, value, pageIndex = null) {
  * @returns {Promise<string>} Evaluated text
  */
 function buildVariableScopes(page, resolvedVars = {}) {
-  const globalNames = Object.keys(config?.global?.variables || {});
-  const pageNames = Object.keys(page?.variables || {});
+  const globalNames = getVariableNames(config?.global);
+  const pageNames = getVariableNames(page);
   return {
-    Global: Object.fromEntries(globalNames.map(name => [name, globalVariables[name] ?? resolvedVars[name]])),
-    Page: Object.fromEntries(pageNames.map(name => [name, page?._resolved?.[name] ?? resolvedVars[name]])),
+    Global: Object.fromEntries(globalNames.map(name => [name, globalVariables[name]])),
+    Page: Object.fromEntries(pageNames.map(name => [name, page?._resolved?.[name]])),
     Pages: variableStore.getPagesResolved(),
   };
 }
 
 async function evaluateItemText(item, resolvedVars, page = null) {
   let text = item.label ?? item.content ?? item.text ?? "";
-  
+
   if (!text) return "";
-  
+
   // If entire text is ${expression}, try to evaluate as expression
   const match = text.match(/^\$\{(.+)\}$/);
   if (match) {
@@ -402,7 +402,7 @@ async function evaluateItemText(item, resolvedVars, page = null) {
       // Fall through to variable substitution if expression fails
     }
   }
-  
+
   const scopes = buildVariableScopes(page, resolvedVars);
   return text.replace(/\$\{([^{}]+)\}/g, (placeholder, expression) => {
     try {
@@ -424,14 +424,14 @@ async function evaluateItemText(item, resolvedVars, page = null) {
 function evaluateAndSetElementText(element, item, page) {
   const text = item.label || item.text || item.content || '';
   if (!text.includes('${')) return false;
-  
+
   element.textContent = "";
   renderedExpressionElements.push({ element, item, page });
   const resolvedVars = { ...globalVariables, ...(page?._resolved || {}) };
   evaluateItemText(item, resolvedVars, page)
     .then(res => { element.textContent = res; })
     .catch(err => { logger.error('Error evaluating element text:', err); });
-  
+
   return true;
 }
 
@@ -570,13 +570,14 @@ export async function updateConfig(newConfig) {
   logger.log("Config updated, refreshing");
   // Don't show loading overlay - let the UI update progressively
   config = newConfig;
+  await restoreRuntimeState(config);
   variableStore.setConfig(config);
   updateHeaderTitle();
-  
+
   // Re-resolve variables when config updates
   try {
     // Resolve global variables
-    const globalVars = await resolveVariables(config.global?.variables, {}, null, null, { scope: "global" });
+    const globalVars = await resolveVariables(config.global, config.global?._resolved || {}, null, null, { scope: "global" });
     setGlobalVariables(globalVars);
     config._resolvedGlobal = globalVars;
 
@@ -584,7 +585,7 @@ export async function updateConfig(newConfig) {
     // when renderConfigUI renders it below.
     for (let i = 0; i < (config.pages || []).length; i++) {
       const page = config.pages[i];
-      page._resolved = {};
+      page._resolved = { ...(page._resolved || {}) };
       page._pageIndex = i;
       page._variablesVersion = 0;
     }

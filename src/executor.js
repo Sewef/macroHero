@@ -13,10 +13,12 @@ import { executionSandbox } from "./engines/ExecutionSandbox.js";
 import { eventBus } from "./events/EventBus.js";
 import { variableStore } from "./stores/VariableStore.js";
 import { updateRenderedValue } from "./ui.js";
-import { updateEvaluatedVariable } from "./storage.js";
+import { updateRuntimeState } from "./storage.js";
 import { GLOBAL_STATE_ID } from "./configSchema.js";
 import { getExpressionContext } from "./expressionHelpers.js";
 import { createDebugLogger } from "./debugMode.js";
+
+import { getVariableNames, hasVariable, isComputed, getVariableDefinition } from "./variableScope.js";
 
 const logger = createDebugLogger('executor');
 
@@ -30,28 +32,28 @@ function buildResolvedContext(page, pageIndex = 0, globalVariables = {}) {
 }
 
 function getVariableScope(page, varName, requestedScope = null) {
-  if (requestedScope !== 'global' && page?.variables && varName in page.variables) {
-    return { scope: 'page', variable: page.variables[varName] };
+  if (requestedScope !== 'global' && hasVariable(page, varName)) {
+    return { scope: 'page', declaration: page };
   }
-  if (requestedScope !== 'page' && variableStore.globalVariablesConfig && varName in variableStore.globalVariablesConfig) {
-    return { scope: 'global', variable: variableStore.globalVariablesConfig[varName] };
+  if (requestedScope !== 'page' && hasVariable(variableStore.config?.global, varName)) {
+    return { scope: 'global', declaration: variableStore.config.global };
   }
-  return { scope: null, variable: null };
+  return { scope: null, declaration: null };
 }
 
 function createVariableNamespace(config, values, label) {
   const target = Object.fromEntries(
-    Object.keys(config || {}).map(name => [name, cloneVariableValue(values[name])])
+    getVariableNames(config).map(name => [name, cloneVariableValue(values[name])])
   );
   const mutable = new Set(
-    Object.entries(config || {}).filter(([, variable]) => variable?.eval === undefined).map(([name]) => name)
+    Object.keys(config?.state || {}).filter(name => !isComputed(config, name))
   );
 
   return {
     mutable,
     proxy: new Proxy(target, {
       set(object, property, value) {
-        if (typeof property !== 'string' || !Object.prototype.hasOwnProperty.call(config || {}, property)) {
+        if (typeof property !== 'string' || !hasVariable(config, property)) {
           throw new Error(`${label}.${String(property)} is not a declared variable`);
         }
         if (!mutable.has(property)) {
@@ -111,13 +113,13 @@ function createExecutionScopes(page, pageIndex, globalVariables) {
     const key = candidate.id || `page_${candidateIndex + 1}`;
     const values = variableStore.getPageVariablesResolved(candidateIndex);
     if (candidate === page) Object.assign(values, buildResolvedContext(page, pageIndex, globalVariables));
-    const namespace = createVariableNamespace(candidate.variables || {}, values, `Pages.${key}`);
+    const namespace = createVariableNamespace(candidate || {}, values, `Pages.${key}`);
     pageNamespaces.set(key, { ...namespace, page: candidate, pageIndex: candidateIndex });
     pagesTarget[key] = namespace.proxy;
   });
   const currentKey = page?.id || `page_${pageIndex + 1}`;
   const currentNamespace = pageNamespaces.get(currentKey)
-    || createVariableNamespace(page?.variables || {}, buildResolvedContext(page, pageIndex, globalVariables), 'Page');
+    || createVariableNamespace(page || {}, buildResolvedContext(page, pageIndex, globalVariables), 'Page');
   const Pages = new Proxy(pagesTarget, {
     set(_object, property) {
       throw new Error(`Pages.${String(property)} cannot be replaced; assign a declared variable instead`);
@@ -132,7 +134,7 @@ function createExecutionScopes(page, pageIndex, globalVariables) {
   return {
     Page: currentNamespace,
     Pages: { proxy: Pages, namespaces: pageNamespaces },
-    Global: createVariableNamespace(variableStore.globalVariablesConfig || {}, globalValues, 'Global'),
+    Global: createVariableNamespace(variableStore.config?.global || {}, globalValues, 'Global'),
   };
 }
 
@@ -169,7 +171,7 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
     // Step 2: Resolve ONLY variables that are used and not yet resolved
     const varsToResolveBeforeCmd = new Set();
     for (const varName of usedVars) {
-      if (varName in (page.variables || {}) && !(varName in (page._resolved || {}))) {
+      if (hasVariable(page, varName) && !(varName in (page._resolved || {}))) {
         varsToResolveBeforeCmd.add(varName);
       }
     }
@@ -178,7 +180,7 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
       logger.log("Pre-resolving variables");
       const baseResolved = buildResolvedContext(page, pageIndex, globalVariables);
       const preResolved = await variableEngine.resolveVariables(
-        page.variables,
+        page,
         baseResolved,
         varsToResolveBeforeCmd
       );
@@ -240,11 +242,11 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
       }
     }
 
-    await resolveGlobalDependents(page, globalVariables, directlyMutatedGlobalVars);
+    const changedGlobalVars = await resolveGlobalDependents(page, globalVariables, directlyMutatedGlobalVars);
     const crossPageResolvedCurrentVars = new Set();
     if (mutatedPages.size > 0 || directlyMutatedGlobalVars.size > 0) {
       const changedNodes = new Set(
-        [...directlyMutatedGlobalVars].map(name => `Global.${name}`)
+        [...changedGlobalVars].map(name => `Global.${name}`)
       );
       for (const [mutatedPageIndex, names] of mutatedPages) {
         const mutatedPage = variableStore.config?.pages?.[mutatedPageIndex];
@@ -275,7 +277,7 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
     }
 
     // Step 5: Find variables AFFECTED by commands
-    const affectedVars = variableEngine.getAffectedVariables(commands, page.variables);
+    const affectedVars = variableEngine.getAffectedVariables(commands, page);
     directlyMutatedPageVars.forEach(varName => affectedVars.add(varName));
     
     if (page._modifiedVars.size > 0) {
@@ -288,7 +290,7 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
 
     // Step 6: Re-resolve affected variables and their dependents
     if (affectedVars.size > 0) {
-      const allAffected = variableEngine.getDependentVariables(page.variables, affectedVars);
+      const allAffected = variableEngine.getDependentVariables(page, affectedVars);
       // Cross-page resolution already included these local computed variables.
       // Do not execute their expressions a second time in the local pass.
       crossPageResolvedCurrentVars.forEach(name => allAffected.delete(name));
@@ -296,7 +298,7 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
 
       const postBaseResolved = buildResolvedContext(page, pageIndex, globalVariables);
       const postResolved = await variableEngine.resolveVariables(
-        page.variables,
+        page,
         postBaseResolved,
         allAffected
       );
@@ -335,12 +337,13 @@ async function applyVariableChange(page, pageIndex = 0, globalVariables = {}, va
     persist = true,
     resolveDependents: shouldResolveDependents = true,
   } = options;
-  const { scope, variable } = getVariableScope(page, varName, requestedScope);
+  const { scope, declaration } = getVariableScope(page, varName, requestedScope);
+  const variable = getVariableDefinition(declaration, varName);
 
   if (!variable) {
     throw new Error(`${requestedScope === 'global' ? 'Global' : 'Page'}.${varName} not found`);
   }
-  if (variable.eval !== undefined) {
+  if (isComputed(declaration, varName)) {
     throw new Error(`${scope === 'global' ? 'Global' : 'Page'}.${varName} is computed and read-only`);
   }
 
@@ -350,27 +353,25 @@ async function applyVariableChange(page, pageIndex = 0, globalVariables = {}, va
   if (variable.min !== undefined && newValue < variable.min) newValue = variable.min;
   if (variable.max !== undefined && newValue > variable.max) newValue = variable.max;
 
-  variable.value = newValue;
+  if (!page._resolved) page._resolved = {};
+  if (!declaration._resolved) declaration._resolved = {};
+  declaration._resolved[varName] = newValue;
 
   if (scope === 'global') {
     globalVariables[varName] = newValue;
-    if (!page._resolved) page._resolved = {};
-    if (!(varName in (page.variables || {}))) page._resolved[varName] = newValue;
-    variableEngine.invalidateDependencyGraph(variableStore.globalVariablesConfig);
     variableStore.setGlobalVariableResolved(varName, newValue);
     updateRenderedValue(varName, newValue, null);
     if (persist) {
-      await updateEvaluatedVariable(GLOBAL_STATE_ID, varName, newValue);
+      await updateRuntimeState(GLOBAL_STATE_ID, varName, newValue);
     }
   } else {
     page._variablesVersion = (page._variablesVersion || 0) + 1;
-    variableEngine.invalidateDependencyGraph(page.variables);
     page._resolved[varName] = newValue;
     variableStore.setVariableResolved(varName, newValue, pageIndex);
     updateRenderedValue(varName, newValue, pageIndex);
 
     if (persist) {
-      await updateEvaluatedVariable(pageIndex, varName, newValue);
+      await updateRuntimeState(pageIndex, varName, newValue);
     }
   }
 
@@ -384,7 +385,7 @@ async function applyVariableChange(page, pageIndex = 0, globalVariables = {}, va
 }
 
 async function resolvePageDependents(page, pageIndex = 0, globalVariables = {}, changedVarName) {
-  const dependentVars = variableEngine.getDependentVariables(page.variables, [changedVarName]);
+  const dependentVars = variableEngine.getDependentVariables(page, [changedVarName]);
   dependentVars.delete(changedVarName);
 
   if (dependentVars.size === 0) {
@@ -393,7 +394,7 @@ async function resolvePageDependents(page, pageIndex = 0, globalVariables = {}, 
 
   logger.log("Re-resolving dependent variables");
   const baseResolved = buildResolvedContext(page, pageIndex, globalVariables);
-  const resolvedDeps = await variableEngine.resolveVariables(page.variables, baseResolved, dependentVars);
+  const resolvedDeps = await variableEngine.resolveVariables(page, baseResolved, dependentVars);
 
   for (const depVarName of dependentVars) {
     const depValue = resolvedDeps[depVarName];
@@ -405,11 +406,11 @@ async function resolvePageDependents(page, pageIndex = 0, globalVariables = {}, 
 }
 
 async function resolveGlobalDependents(page, globalVariables, changedNames) {
-  if (!changedNames.size) return;
-  const globalConfig = variableStore.globalVariablesConfig || {};
+  if (!changedNames.size) return new Set();
+  const globalConfig = variableStore.config?.global || {};
   const dependentVars = variableEngine.getDependentVariables(globalConfig, changedNames, { scope: 'global' });
   changedNames.forEach(name => dependentVars.delete(name));
-  if (!dependentVars.size) return;
+  if (!dependentVars.size) return new Set(changedNames);
 
   const resolved = await variableEngine.resolveVariables(
     globalConfig,
@@ -421,10 +422,9 @@ async function resolveGlobalDependents(page, globalVariables, changedNames) {
     const value = resolved[name];
     globalVariables[name] = value;
     variableStore.setGlobalVariableResolved(name, value);
-    if (!page._resolved) page._resolved = {};
-    if (!(name in (page.variables || {}))) page._resolved[name] = value;
     updateRenderedValue(name, value, null);
   }
+  return new Set([...changedNames, ...dependentVars]);
 }
 
 export async function executeCommand(command, page) {

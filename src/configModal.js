@@ -151,11 +151,10 @@ async function _syncJsonToEditor() {
   try {
     const parsed = await _parseRawConfig();
 
-    if (!parsed.global) parsed.global = { title: 'Macro Hero', width: 600, height: 600, variables: {} };
+    if (!parsed.global) parsed.global = { title: 'Macro Hero', width: 600, height: 600, state: {}, computed: {} };
     if (!Array.isArray(parsed.pages)) parsed.pages = [];
     parsed.pages = parsed.pages.map(p => {
-      if (!p) return { label: 'Page', variables: {}, layout: [] };
-      if (!p.variables || Array.isArray(p.variables)) p.variables = {};
+      if (!p) return { label: 'Page', state: {}, computed: {}, layout: [] };
       if (!Array.isArray(p.layout)) p.layout = [];
       return p;
     });

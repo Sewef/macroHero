@@ -3,6 +3,7 @@
  * Renders checkbox inputs with variable management
  */
 
+import { isComputed } from "../variableScope.js";
 import { UIComponent } from "./UIComponent.js";
 
 
@@ -23,11 +24,12 @@ export class CheckboxComponent extends UIComponent {
     // Create checkbox input
     const checkbox = this.createElement("input");
     checkbox.type = "checkbox";
+    checkbox.disabled = isComputed(this.page, this.item.var);
     checkbox.className = "mh-checkbox-field";
     
     this.registerCheckboxElement(this.item.var, checkbox);
 
-    const currentValue = this.getResolvedValue(this.item.var, variable.value ?? false);
+    const currentValue = this.getResolvedValue(this.item.var, false);
     checkbox.checked = Boolean(currentValue);
     
     // Handle checkbox changes

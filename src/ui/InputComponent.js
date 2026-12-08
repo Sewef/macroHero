@@ -3,6 +3,7 @@
  * Renders text input fields
  */
 
+import { isComputed } from "../variableScope.js";
 import { UIComponent } from "./UIComponent.js";
 
 
@@ -35,10 +36,11 @@ export class InputComponent extends UIComponent {
     // Create input field
     const input = this.createElement("input");
     input.type = "text";
+    input.disabled = isComputed(this.page, this.item.var);
     input.className = "mh-input-field";
     input.placeholder = this.item.placeholder ?? "Enter value";
     
-    const currentValue = this.getResolvedValue(this.item.var, variable.value ?? variable.eval ?? "");
+    const currentValue = this.getResolvedValue(this.item.var, "");
     input.value = currentValue;
 
     this.registerElement(this.item.var, container);

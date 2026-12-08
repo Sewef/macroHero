@@ -3,6 +3,7 @@
  * Renders dropdown/select inputs
  */
 
+import { isComputed } from "../variableScope.js";
 import { UIComponent } from "./UIComponent.js";
 import { createDebugLogger } from "../debugMode.js";
 
@@ -27,6 +28,7 @@ export class DropdownComponent extends UIComponent {
 
     // Create select element
     const select = this.createElement("select");
+    select.disabled = isComputed(this.page, this.item.var);
     select.className = "mh-dropdown-select";
 
     // Get options from item.options or optionsVar
@@ -52,7 +54,7 @@ export class DropdownComponent extends UIComponent {
     }
 
     // Set current value
-    const currentValue = this.getResolvedValue(this.item.var, variable.value ?? '');
+    const currentValue = this.getResolvedValue(this.item.var, '');
     select.value = currentValue;
 
     this.registerElement(this.item.var, container);

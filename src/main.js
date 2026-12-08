@@ -84,7 +84,7 @@ OBR.onReady(async () => {
     }
 
     // Resolve global variables (these are needed immediately for page variable expressions)
-    const globalVars = await resolveVariables(cfg.global?.variables, {}, null, null, { scope: "global" });
+    const globalVars = await resolveVariables(cfg.global, cfg.global?._resolved || {}, null, null, { scope: "global" });
 
     // Apply width/height settings if specified
     if (cfg.global?.width || cfg.global?.height) {
@@ -98,7 +98,7 @@ OBR.onReady(async () => {
     // page is displayed; opening the extension must not execute every page.
     for (let i = 0; i < (cfg.pages || []).length; i++) {
       const page = cfg.pages[i];
-      page._resolved = {};
+      page._resolved = { ...(page._resolved || {}) };
       page._pageIndex = i;
     }
 

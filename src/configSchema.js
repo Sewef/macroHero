@@ -174,51 +174,13 @@ function splitVariables(variables = {}) {
   return { state, computed };
 }
 
-function stateEntryToVariable(entry) {
-  if (isPlainObject(entry)) {
-    const variable = deepClone(entry);
-    if ("default" in variable) {
-      variable.value = variable.default;
-      delete variable.default;
-    } else if (!("value" in variable)) {
-      variable.value = null;
-    }
-    return variable;
-  }
-
-  return { value: entry };
-}
-
-function computedEntryToVariable(entry) {
-  if (isPlainObject(entry)) {
-    return deepClone(entry);
-  }
-
-  return { eval: entry };
-}
-
-export function buildVariablesFromStateComputed(scope = {}) {
-  const variables = {};
-
-  for (const [name, entry] of Object.entries(scope.state || {})) {
-    variables[name] = stateEntryToVariable(entry);
-  }
-
-  for (const [name, entry] of Object.entries(scope.computed || {})) {
-    variables[name] = computedEntryToVariable(entry);
-  }
-
-  return variables;
-}
-
-function normalizeScope(scope, options = {}) {
-  const { preferExistingCanonical = true } = options;
+function normalizeScope(scope) {
   const next = scope || {};
   const hasCanonical = isPlainObject(next.state) || isPlainObject(next.computed);
   const hasVariables = isPlainObject(next.variables);
   let migrated = false;
 
-  if ((!hasCanonical || !preferExistingCanonical) && hasVariables) {
+  if (!hasCanonical && hasVariables) {
     const split = splitVariables(next.variables);
     next.state = split.state;
     next.computed = split.computed;
@@ -228,7 +190,7 @@ function normalizeScope(scope, options = {}) {
     if (!isPlainObject(next.computed)) next.computed = {};
   }
 
-  next.variables = buildVariablesFromStateComputed(next);
+  delete next.variables;
   return migrated;
 }
 
@@ -250,7 +212,7 @@ function rewritePageIdReferences(value, renames) {
   return value;
 }
 
-export function normalizeConfig(rawConfig, options = {}) {
+export function normalizeConfig(rawConfig) {
   const cfg = deepClone(rawConfig || {});
   const messages = Array.isArray(cfg._migration?.messages) ? [...cfg._migration.messages] : [];
   let variableRenames = cfg._migration?.variableRenames || null;
@@ -264,7 +226,7 @@ export function normalizeConfig(rawConfig, options = {}) {
   }
 
   if (!cfg.global) cfg.global = {};
-  if (normalizeScope(cfg.global, options)) {
+  if (normalizeScope(cfg.global)) {
     migrated = true;
     messages.push("Global variables split into state/computed.");
   }
@@ -303,7 +265,7 @@ export function normalizeConfig(rawConfig, options = {}) {
 
     if (!Array.isArray(currentPage.layout)) currentPage.layout = [];
     if (!Array.isArray(currentPage.hooks)) currentPage.hooks = [];
-    if (normalizeScope(currentPage, options)) {
+    if (normalizeScope(currentPage)) {
       migrated = true;
       messages.push(`Page "${currentPage.label || currentPage.id}" variables split into state/computed.`);
     }
@@ -324,10 +286,6 @@ export function normalizeConfig(rawConfig, options = {}) {
     messages.push(...v3Migration.messages);
     variableRenames = v3Migration.variableRenames;
 
-    cfg.global.variables = buildVariablesFromStateComputed(cfg.global);
-    cfg.pages.forEach(page => {
-      page.variables = buildVariablesFromStateComputed(page);
-    });
   }
 
   const matrixMigration = migrateMatrixSettings(cfg);
@@ -363,7 +321,7 @@ function stripRuntimeFields(scope) {
 }
 
 export function prepareConfigForSave(rawConfig) {
-  const cfg = normalizeConfig(rawConfig, { preferExistingCanonical: true });
+  const cfg = normalizeConfig(rawConfig);
 
   delete cfg._resolvedGlobal;
   delete cfg._modifiedVars;

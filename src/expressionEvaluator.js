@@ -1,15 +1,13 @@
-﻿/**
- * Expression Evaluator - REFACTORED to use VariableEngine
- * 
- * This module is now a thin wrapper around VariableEngine for backwards compatibility.
- * All logic has been moved to the centralized engine.
- * 
- * New code should use VariableEngine directly.
+/**
+ * Expression services for canonical state/computed scopes, with UI callbacks
+ * and cross-page resolution coordinated by VariableEngine.
  */
 
 import { variableEngine } from "./engines/VariableEngine.js";
 import { variableStore } from "./stores/VariableStore.js";
 import { createDebugLogger } from "./debugMode.js";
+
+import { getVariableNames, getComputedExpression } from "./variableScope.js";
 
 const logger = createDebugLogger('expressionEvaluator');
 
@@ -26,17 +24,17 @@ export async function evaluateExpression(expression, resolvedVars = {}, scopes =
  * Resolve all variables in dependency order
  * Delegated to VariableEngine
  */
-export async function resolveVariables(variablesConfig, globalVars = {}, onVariableResolved = null, onlyVars = null, options = {}) {
+export async function resolveVariables(scopeConfig, globalVars = {}, onVariableResolved = null, onlyVars = null, options = {}) {
   logger.log("Delegating to VariableEngine");
-  const resolved = await variableEngine.resolveVariables(variablesConfig, globalVars, onlyVars, options);
+  const resolved = await variableEngine.resolveVariables(scopeConfig, globalVars, onlyVars, options);
   
-  // Call the callback for requested config variables only (backwards compatibility).
+  // Call the callback for requested declarations only.
   // The resolved object also contains base/global values; those should not be reported
   // as freshly resolved page variables.
   if (onVariableResolved) {
     const callbackVars = onlyVars
       ? Array.from(onlyVars)
-      : Object.keys(variablesConfig || {});
+      : getVariableNames(scopeConfig);
 
     for (const varName of callbackVars) {
       if (varName in resolved) {
@@ -51,17 +49,17 @@ export async function resolveVariables(variablesConfig, globalVars = {}, onVaria
 export async function resolveAllPageVariables(config, globalVars = {}, targetNodeIds = null) {
   logger.log("Resolving cross-page variables");
   let pages = await variableEngine.resolveAllPages(config, globalVars, targetNodeIds);
-  const globalUsesPages = Object.values(config?.global?.variables || {}).some(definition => (
-    definition?.eval !== undefined && /\bPages\./.test(String(definition.eval))
+  const globalUsesPages = Object.values(config?.global?.computed || {}).some(entry => (
+    /\bPages\./.test(String(getComputedExpression(entry)))
   ));
   if (globalUsesPages) {
     const resolvedGlobal = await variableEngine.resolveVariables(
-      config.global.variables,
+      config.global,
       { ...globalVars },
       null,
       { scope: "global", pages },
     );
-    Object.keys(config.global.variables || {}).forEach(name => {
+    getVariableNames(config.global).forEach(name => {
       globalVars[name] = resolvedGlobal[name];
     });
     variableStore.setGlobalVariablesResolved(globalVars);
@@ -83,16 +81,16 @@ export function getVariablesUsedInCommands(commands) {
  * Get variables affected by commands
  * Delegated to VariableEngine
  */
-export function getAffectedVariables(commands, variablesConfig) {
-  return variableEngine.getAffectedVariables(commands, variablesConfig);
+export function getAffectedVariables(commands, scopeConfig) {
+  return variableEngine.getAffectedVariables(commands, scopeConfig);
 }
 
 /**
  * Get dependent variables
  * Delegated to VariableEngine
  */
-export function getDependentVariables(variablesConfig, changedVars) {
-  return variableEngine.getDependentVariables(variablesConfig, changedVars);
+export function getDependentVariables(scopeConfig, changedVars) {
+  return variableEngine.getDependentVariables(scopeConfig, changedVars);
 }
 
 export default {

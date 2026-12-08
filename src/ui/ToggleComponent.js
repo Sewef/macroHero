@@ -13,6 +13,7 @@
  * ```
  */
 
+import { isComputed } from "../variableScope.js";
 import { UIComponent } from "./UIComponent.js";
 
 export class ToggleComponent extends UIComponent {
@@ -33,11 +34,12 @@ export class ToggleComponent extends UIComponent {
     const switchEl = this.createElement("span", "mh-toggle-switch");
     const toggleInput = this.createElement("input");
     toggleInput.type = "checkbox";
+    toggleInput.disabled = isComputed(this.page, this.item.var);
     toggleInput.className = "mh-toggle-input";
 
     this.registerCheckboxElement(this.item.var, toggleInput);
 
-    const currentValue = this.getResolvedValue(this.item.var, variable.value ?? false);
+    const currentValue = this.getResolvedValue(this.item.var, false);
     toggleInput.checked = Boolean(currentValue);
 
     // Create slider

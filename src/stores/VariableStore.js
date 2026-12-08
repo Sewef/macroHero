@@ -8,6 +8,8 @@
 import { eventBus } from "../events/EventBus.js";
 import { createDebugLogger } from "../debugMode.js";
 
+import { getScopeValues } from "../variableScope.js";
+
 const logger = createDebugLogger('VariableStore');
 
 class VariableStore {
@@ -17,10 +19,8 @@ class VariableStore {
     this.currentPageIndex = null;
 
     // Variables state
-    this.globalVariablesConfig = {}; // Variable definitions (not resolved values)
     this.globalVariablesResolved = {}; // Resolved values
     
-    this.pageVariablesConfigs = []; // Array of page variable definitions
     this.pageVariablesResolved = []; // Array of resolved page variables
     
     // Metadata
@@ -32,8 +32,10 @@ class VariableStore {
    */
   setConfig(config) {
     this.config = config;
-    this.globalVariablesConfig = config.global?.variables || {};
-    this.pageVariablesConfigs = (config.pages || []).map(page => page?.variables || {});
+    this.globalVariablesResolved = getScopeValues(config.global, config._resolvedGlobal || {});
+    this.pageVariablesResolved = (config.pages || []).map(page => getScopeValues(page));
+    this.currentPageIndex = null;
+    this.modifiedVariables.clear();
     logger.log("Config initialized");
     eventBus.emit('store:configChanged', config);
   }
@@ -116,14 +118,6 @@ class VariableStore {
     this.globalVariablesResolved[varName] = value;
     this.modifiedVariables.add(varName);
 
-    // Older page caches may contain a copied global value. Keep those copies
-    // aligned unless a page explicitly shadows the same variable name.
-    for (let i = 0; i < this.pageVariablesResolved.length; i++) {
-      if (this.pageVariablesResolved[i] && !(varName in (this.pageVariablesConfigs[i] || {}))) {
-        this.pageVariablesResolved[i][varName] = value;
-      }
-    }
-
     logger.log('Global variable resolved:', varName, '=', value);
     eventBus.emit('store:variableResolved', varName, value, null);
   }
@@ -164,14 +158,7 @@ class VariableStore {
     const page = this.config?.pages?.[pageIndex];
     if (!page) return {};
     const cached = this.pageVariablesResolved[pageIndex] || {};
-    return Object.fromEntries(Object.entries(page.variables || {}).map(([name, definition]) => [
-      name,
-      Object.prototype.hasOwnProperty.call(cached, name)
-        ? cached[name]
-        : (Object.prototype.hasOwnProperty.call(page._resolved || {}, name)
-          ? page._resolved[name]
-          : definition?.value),
-    ]));
+    return getScopeValues(page, cached);
   }
 
   /**
@@ -182,46 +169,6 @@ class VariableStore {
       page.id || `page_${pageIndex + 1}`,
       this.getPageVariablesResolved(pageIndex),
     ]));
-  }
-
-  /**
-   * Get variable configuration (definition, not resolved value)
-   */
-  getVariableConfig(varName, pageIndex = null) {
-    const targetIndex = pageIndex !== null ? pageIndex : this.currentPageIndex;
-
-    if (targetIndex === null) {
-      return this.globalVariablesConfig[varName];
-    } else {
-      return this.config?.pages?.[targetIndex]?.variables?.[varName];
-    }
-  }
-
-  /**
-   * Update a variable definition in the runtime store.
-   */
-  setVariableConfig(varName, config, pageIndex = null) {
-    const targetIndex = pageIndex !== null ? pageIndex : this.currentPageIndex;
-
-    // If config is available, update it
-    if (this.config) {
-      if (targetIndex === null) {
-        this.globalVariablesConfig[varName] = config;
-      } else {
-        if (this.config.pages && this.config.pages[targetIndex]) {
-          if (!this.config.pages[targetIndex].variables) {
-            this.config.pages[targetIndex].variables = {};
-          }
-          this.config.pages[targetIndex].variables[varName] = config;
-        }
-      }
-    } else {
-      // If config is not initialized yet, just update the in-memory config
-      if (targetIndex === null) {
-        this.globalVariablesConfig[varName] = config;
-      }
-      // For page variables without config, we can't do much - the page object itself maintains the source of truth
-    }
   }
 
   /**
@@ -247,9 +194,7 @@ class VariableStore {
   clear() {
     this.config = null;
     this.currentPageIndex = null;
-    this.globalVariablesConfig = {};
     this.globalVariablesResolved = {};
-    this.pageVariablesConfigs = [];
     this.pageVariablesResolved = [];
     this.modifiedVariables.clear();
     logger.log("Store cleared");

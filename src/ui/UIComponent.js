@@ -5,8 +5,8 @@
 
 import { createDebugLogger } from "../debugMode.js";
 import { variableStore } from "../stores/VariableStore.js";
-import { updateEvaluatedVariable } from "../storage.js";
-import { variableEngine } from "../engines/VariableEngine.js";
+import { updateRuntimeState } from "../storage.js";
+import { getVariableDefinition, getStateDefault, isComputed } from "../variableScope.js";
 import { parseMd, sanitizeHtml, MD_PATTERN } from "./markdownUtils.js";
 const logger = createDebugLogger("UIComponent");
 
@@ -66,7 +66,7 @@ export class UIComponent {
    * @returns {Object|null} Variable object or null if not found
    */
   getVariable(varName) {
-    return this.page.variables?.[varName] || null;
+    return getVariableDefinition(this.page, varName);
   }
 
   /**
@@ -79,10 +79,9 @@ export class UIComponent {
     if (this.page._resolved && this.page._resolved[varName] !== undefined) {
       return this.page._resolved[varName];
     }
-    const variable = this.getVariable(varName);
-    if (variable) {
-      if (variable.eval !== undefined) return defaultValue;
-      if (variable.value !== undefined) return variable.value;
+    if (!isComputed(this.page, varName)) {
+      const value = getStateDefault(this.page, varName);
+      if (value !== undefined) return value;
     }
     return defaultValue;
   }
@@ -299,7 +298,7 @@ export class UIComponent {
    * @param {string} varName - Changed variable name
    */
   async resolveDependentVariables(varName) {
-    const dependentVars = this.services.getDependentVariables(this.page.variables, [varName]);
+    const dependentVars = this.services.getDependentVariables(this.page, [varName]);
     dependentVars.delete(varName);
 
     if (dependentVars.size > 0) {
@@ -309,7 +308,7 @@ export class UIComponent {
       };
 
       const resolved = await this.services.resolveVariables(
-        this.page.variables,
+        this.page,
         baseResolved,
         null,
         dependentVars
@@ -346,16 +345,18 @@ export class UIComponent {
       throw new Error(`Variable not found: ${varName}`);
     }
 
-    variable.value = newValue;
-    delete variable.eval;
+    if (isComputed(this.page, varName)) {
+      throw new Error(`Page.${varName} is computed and read-only`);
+    }
+    if (variable.min !== undefined && newValue < variable.min) newValue = variable.min;
+    if (variable.max !== undefined && newValue > variable.max) newValue = variable.max;
     this.setResolvedValue(varName, newValue);
     this.page._variablesVersion = (this.page._variablesVersion || 0) + 1;
-    variableEngine.invalidateDependencyGraph(this.page.variables);
 
     if (this.page._pageIndex !== undefined) {
       variableStore.setVariableResolved(varName, newValue, this.page._pageIndex);
       variableStore.markVariableModified(varName);
-      await updateEvaluatedVariable(this.page._pageIndex, varName, newValue);
+      await updateRuntimeState(this.page._pageIndex, varName, newValue);
     }
 
     if (onupdateCommands && Array.isArray(onupdateCommands) && onupdateCommands.length > 0) {

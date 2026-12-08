@@ -1,10 +1,12 @@
 // config.js
 import OBR from "@owlbear-rodeo/sdk";
-import { configureRuntimeStateStorage, loadAllEvaluatedVariables } from "./storage.js";
+import { configureRuntimeStateStorage, loadAllRuntimeState, flushPendingChanges } from "./storage.js";
 import { createDebugLogger } from "./debugMode.js";
 import { loadConfigFile } from "./configLoader.js";
 import { deepClone } from "./utils.js";
-import { CONFIG_SCHEMA_VERSION, GLOBAL_STATE_ID, normalizeConfig, prepareConfigForSave } from "./configSchema.js";
+import { CONFIG_SCHEMA_VERSION, normalizeConfig, prepareConfigForSave } from "./configSchema.js";
+
+import { mergeRuntimeStateIntoConfig } from "./variableScope.js";
 
 export const STORAGE_KEY = "com.sewef.macrohero/playerConfigs";
 export const LOCAL_STORAGE_CONFIG_KEY = "com.sewef.macrohero/fullConfig";
@@ -97,25 +99,7 @@ async function getRoomScopedLocalStorageKey() {
 // persisting runtime caches/state.
 export function cleanConfigForSave(cfg) {
     if (!cfg) return cfg;
-    try {
-        return prepareConfigForSave(cfg);
-    } catch (e) {
-        logger.warn('Failed to clean config for save, using fallback', e);
-        const clone = Object.assign({}, cfg);
-        delete clone._resolvedGlobal;
-        delete clone._modifiedVars;
-        if (Array.isArray(clone.pages)) {
-            clone.pages = clone.pages.map(p => {
-                const cp = Object.assign({}, p);
-                delete cp._resolved;
-                delete cp._modifiedVars;
-                delete cp._pageIndex;
-                delete cp._variablesVersion;
-                return cp;
-            });
-        }
-        return clone;
-    }
+    return prepareConfigForSave(cfg);
 }
 
 // Helper to save full config to localStorage (room-scoped)
@@ -152,32 +136,13 @@ export async function loadConfigFromLocalStorage() {
     return null;
 }
 
-function mergeRuntimeStateIntoConfig(cfg, runtimeState) {
-    if (!cfg || !runtimeState) return;
-
-    const globalState = runtimeState[GLOBAL_STATE_ID];
-    if (globalState && cfg.global?.variables) {
-        const globalMutable = new Set(Object.keys(cfg.global.state || {}));
-        for (const [varName, value] of Object.entries(globalState)) {
-            if (globalMutable.has(varName) && cfg.global.variables[varName]) {
-                cfg.global.variables[varName].value = value;
-            }
-        }
-    }
-
-    if (!Array.isArray(cfg.pages)) return;
-
-    for (const page of cfg.pages) {
-        const pageValues = runtimeState[page.id];
-        if (!page?.variables || !pageValues || typeof pageValues !== 'object') continue;
-        const mutableVars = new Set(Object.keys(page.state || {}));
-
-        for (const [varName, value] of Object.entries(pageValues)) {
-            const variable = page.variables[varName];
-            if (!mutableVars.has(varName) || !variable || variable.eval !== undefined) continue;
-            variable.value = value;
-        }
-    }
+// Restore only mutable values; defaults and computed expressions stay in config.
+export async function restoreRuntimeState(config) {
+    await flushPendingChanges();
+    const runtimeState = await loadAllRuntimeState();
+    const migrated = await configureRuntimeStateStorage(config);
+    mergeRuntimeStateIntoConfig(config, runtimeState);
+    return migrated;
 }
 
 // --------------------------------------
@@ -256,9 +221,7 @@ export async function loadConfig() {
 
         // Load all runtime state once at startup (warms the cache for later use),
         // migrate legacy index-keyed state to stable page ids, then overlay it in memory.
-        const runtimeState = await loadAllEvaluatedVariables();
-        const runtimeStateMigrated = await configureRuntimeStateStorage(config);
-        mergeRuntimeStateIntoConfig(config, runtimeState);
+        const runtimeStateMigrated = await restoreRuntimeState(config);
 
         if (runtimeStateMigrated) {
             config._migration.messages.push("Runtime state keys migrated to the current page and variable identifiers.");

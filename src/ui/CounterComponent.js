@@ -7,8 +7,8 @@ import { UIComponent } from "./UIComponent.js";
 import { createDebugLogger } from "../debugMode.js";
 import { eventBus as EventBus } from "../events/EventBus.js";
 import { variableStore } from "../stores/VariableStore.js";
-import { updateEvaluatedVariable } from "../storage.js";
-import { variableEngine } from "../engines/VariableEngine.js";
+import { updateRuntimeState } from "../storage.js";
+import { isComputed } from "../variableScope.js";
 
 const logger = createDebugLogger('ui');
 
@@ -38,7 +38,7 @@ export class CounterComponent extends UIComponent {
     }
 
     // Get initial value
-    const isComputed = variable.eval !== undefined;
+    const computed = isComputed(this.page, this.item.var);
     const initialValue = this.getResolvedValue(this.item.var, this.item.min ?? 0);
     const numValue = Number(initialValue) || 0;
     this.lastSavedValue = numValue;
@@ -56,8 +56,8 @@ export class CounterComponent extends UIComponent {
     input.type = "number";
     input.className = "mh-counter-input";
     input.value = numValue;
-    input.disabled = isComputed;
-    input.title = isComputed ? "Calculated value" : "";
+    input.disabled = computed;
+    input.title = computed ? "Calculated value" : "";
     input.inputMode = "decimal";
     input.step = this.getCounterStep(variable);
     
@@ -87,9 +87,9 @@ export class CounterComponent extends UIComponent {
     incrementBtn.type = "button";
     incrementBtn.textContent = "+";
     incrementBtn.setAttribute("aria-label", `Increase ${this.item.label ?? this.item.var}`);
-    incrementBtn.disabled = isComputed;
+    incrementBtn.disabled = computed;
     this.addEventListener(incrementBtn, "click", () => {
-      if (isComputed) return;
+      if (computed) return;
       logger.log(`Increment: ${this.item.var}`);
       this.nudgeCounter(input, variable, this.item.var, 1);
     });
@@ -98,9 +98,9 @@ export class CounterComponent extends UIComponent {
     decrementBtn.type = "button";
     decrementBtn.textContent = "-";
     decrementBtn.setAttribute("aria-label", `Decrease ${this.item.label ?? this.item.var}`);
-    decrementBtn.disabled = isComputed;
+    decrementBtn.disabled = computed;
     this.addEventListener(decrementBtn, "click", () => {
-      if (isComputed) return;
+      if (computed) return;
       logger.log(`Decrement: ${this.item.var}`);
       this.nudgeCounter(input, variable, this.item.var, -1);
     });
@@ -160,7 +160,7 @@ export class CounterComponent extends UIComponent {
    * @param {string} varName - Variable name
    */
   handleCounterTextInput(input, variable, varName) {
-    if (variable.eval !== undefined) {
+    if (isComputed(this.page, varName)) {
       input.value = Number(this.getResolvedValue(varName, this.item.min ?? 0)) || 0;
       return;
     }
@@ -231,7 +231,7 @@ export class CounterComponent extends UIComponent {
   updateCounterValue(input, variable, varName, options = {}) {
     const { clamp = true, syncInput = true } = options;
 
-    if (variable.eval !== undefined) {
+    if (isComputed(this.page, varName)) {
       input.value = Number(this.getResolvedValue(varName, this.item.min ?? 0)) || 0;
       return;
     }
@@ -260,17 +260,14 @@ export class CounterComponent extends UIComponent {
     
     // Update resolved value immediately
     this.setResolvedValue(varName, constrained);
-    variable.value = constrained;
-    delete variable.eval;
     this.page._variablesVersion = (this.page._variablesVersion || 0) + 1;
-    variableEngine.invalidateDependencyGraph(this.page.variables);
     
     // Notify VariableStore
     if (this.page._pageIndex !== undefined) {
       variableStore.setVariableResolved(varName, constrained, this.page._pageIndex);
       variableStore.markVariableModified(varName);
       logger.log(`Store notified: ${varName}`);
-      updateEvaluatedVariable(this.page._pageIndex, varName, constrained)
+      updateRuntimeState(this.page._pageIndex, varName, constrained)
         .catch(err => this.handleError("Counter", err));
     }
     
@@ -290,7 +287,7 @@ export class CounterComponent extends UIComponent {
         
         // Re-resolve dependent variables (excluding the counter variable itself)
         const dependentVars = this.services.getDependentVariables(
-          this.page.variables,
+          this.page,
           [varName]
         );
         logger.log(`Found ${dependentVars.size} dependent variables`);
@@ -318,7 +315,7 @@ export class CounterComponent extends UIComponent {
           };
 
           await this.services.resolveVariables(
-            this.page.variables,
+            this.page,
             baseResolved,
             onVariableResolved,
             dependentVarsToResolve
@@ -340,7 +337,8 @@ export class CounterComponent extends UIComponent {
     const myContainer = this.container; // capture own container — not the shared map entry
 
     this.unsubscribe = EventBus.on('store:variableResolved', (varName, value, pageIndex) => {
-      if (pageIndex !== null && pageIndex !== undefined && pageIndex !== this.page._pageIndex) {
+      // Counter bindings belong to this page; global updates only refresh expressions.
+      if (pageIndex !== this.page._pageIndex) {
         return;
       }
 
@@ -353,10 +351,6 @@ export class CounterComponent extends UIComponent {
         }
         this.lastSavedValue = constrained;
         this.setResolvedValue(varName, constrained);
-        const variable = this.getVariable(varName);
-        if (variable && variable.eval === undefined) {
-          variable.value = constrained;
-        }
       }
     });
 

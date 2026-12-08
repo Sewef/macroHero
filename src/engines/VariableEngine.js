@@ -10,17 +10,18 @@
  * Single place for ALL variable operations
  */
 
-import * as math from "mathjs";
 import { executionSandbox } from "./ExecutionSandbox.js";
 import { eventBus } from "../events/EventBus.js";
 import { variableStore } from "../stores/VariableStore.js";
 import { createDebugLogger } from "../debugMode.js";
 import { ASYNC_INTEGRATION_NAMES } from "../constants.js";
 
+import { getVariableNames, hasVariable, isComputed, getComputedExpression, getScopeValues, getStateDefault } from "../variableScope.js";
+
 const logger = createDebugLogger('VariableEngine');
 
 // Cache for dependency graphs
-const dependencyCache = new WeakMap();
+let dependencyCache = new WeakMap();
 
 // Pre-compiled regex patterns
 const REGEX_PATTERNS = {
@@ -44,14 +45,14 @@ class VariableEngine {
   /**
    * Explicitly invalidate cached dependency graph(s).
    * Use this when variable definitions are mutated in-place.
-   * @param {Object|null} variablesConfig - Specific variables object to invalidate. If omitted, clears all.
+   * @param {Object|null} scopeConfig - Specific scope to invalidate. If omitted, clears all.
    */
-  invalidateDependencyGraph(variablesConfig = null) {
-    if (variablesConfig) {
-      dependencyCache.delete(variablesConfig);
+  invalidateDependencyGraph(scopeConfig = null) {
+    if (scopeConfig) {
+      dependencyCache.delete(scopeConfig);
       return;
     }
-    dependencyCache.clear();
+    dependencyCache = new WeakMap();
   }
 
   /**
@@ -97,12 +98,12 @@ class VariableEngine {
    * Track variable dependencies through static identifier analysis.
    * This avoids evaluating expressions during graph construction.
    * @param {string} expression - Expression to analyze
-   * @param {Object} variablesConfig - Variable definitions (needed for structure)
+   * @param {Object} scopeConfig - Scope containing state and computed declarations (needed for structure)
    * @returns {Set} Set of variable names actually used
    */
-  _trackDependencies(expression, variablesConfig = {}, namespace = "Page") {
+  _trackDependencies(expression, scopeConfig = {}, namespace = "Page") {
     const trackedVars = new Set();
-    const varNames = Object.keys(variablesConfig || {});
+    const varNames = getVariableNames(scopeConfig);
     const varSet = new Set(varNames);
 
     if (!expression || typeof expression !== 'string') {
@@ -168,22 +169,20 @@ class VariableEngine {
   /**
    * Build and cache dependency graph from static dependency tracking.
    */
-  _buildDependencyGraph(variablesConfig, namespace = "Page") {
+  _buildDependencyGraph(scopeConfig, namespace = "Page") {
     // Check cache first
-    const cached = dependencyCache.get(variablesConfig);
+    const cached = dependencyCache.get(scopeConfig);
     if (cached?.[namespace]) return cached[namespace];
 
     const dependencies = new Map();
-    const varNames = Object.keys(variablesConfig || {});
-
-    for (const [varName, varConfig] of Object.entries(variablesConfig || {})) {
+    for (const varName of getVariableNames(scopeConfig)) {
       const deps = [];
 
-      if (varConfig.eval) {
-        const expr = String(varConfig.eval);
+      if (isComputed(scopeConfig, varName)) {
+        const expr = String(getComputedExpression(scopeConfig.computed[varName]) ?? '');
 
         // Use tracking to detect actual dependencies
-        let trackedDeps = this._trackDependencies(expr, variablesConfig, namespace);
+        let trackedDeps = this._trackDependencies(expr, scopeConfig, namespace);
 
         // Filter out self-references
         for (const depVar of trackedDeps) {
@@ -197,23 +196,23 @@ class VariableEngine {
       dependencies.set(varName, deps);
     }
 
-    dependencyCache.set(variablesConfig, { ...(cached || {}), [namespace]: dependencies });
+    dependencyCache.set(scopeConfig, { ...(cached || {}), [namespace]: dependencies });
     return dependencies;
   }
 
   /**
    * Resolve variables in dependency order
-   * @param {Object} variablesConfig - Variable definitions
+   * @param {Object} scopeConfig - Scope containing state and computed declarations
    * @param {Object} resolvedVars - Already-resolved variables
    * @param {Set} varsToResolve - Only resolve these (optional)
    * @returns {Promise<Object>} All resolved variables
    */
-  async resolveVariables(variablesConfig, resolvedVars = {}, varsToResolve = null, options = {}) {
-    if (!variablesConfig) return resolvedVars;
+  async resolveVariables(scopeConfig, resolvedVars = {}, varsToResolve = null, options = {}) {
+    if (!scopeConfig) return resolvedVars;
 
     const resolved = { ...resolvedVars };
     const namespace = options.scope === "global" ? "Global" : "Page";
-    const dependencies = this._buildDependencyGraph(variablesConfig, namespace);
+    const dependencies = this._buildDependencyGraph(scopeConfig, namespace);
 
     // Determine which variables to resolve
     let toResolve = varsToResolve;
@@ -235,26 +234,27 @@ class VariableEngine {
     }
 
     // Topological sort
-    const sorted = this._topologicalSort(dependencies, toResolve, variablesConfig);
+    const sorted = this._topologicalSort(dependencies, toResolve, scopeConfig);
 
     // Resolve in order
     for (const varName of sorted) {
-      const varConfig = variablesConfig[varName];
 
       try {
         let value;
         const oldValue = resolved[varName];
 
-        if (varConfig.eval !== undefined) {
+        if (isComputed(scopeConfig, varName)) {
           value = await this.evaluateExpression(
-            varConfig.eval,
+            getComputedExpression(scopeConfig.computed[varName]),
             resolved,
-            this._buildVariableScopes(resolved, variablesConfig, options),
+            this._buildVariableScopes(resolved, scopeConfig, options),
           );
-        } else if (varConfig.value !== undefined) {
-          value = varConfig.value;
         } else {
-          value = null;
+          value = Object.prototype.hasOwnProperty.call(resolvedVars, varName)
+            ? resolvedVars[varName]
+            : (Object.prototype.hasOwnProperty.call(scopeConfig._resolved || {}, varName)
+              ? scopeConfig._resolved[varName]
+              : getStateDefault(scopeConfig, varName));
         }
 
         resolved[varName] = value;
@@ -273,11 +273,9 @@ class VariableEngine {
     return resolved;
   }
 
-  _buildVariableScopes(resolved, variablesConfig, options = {}) {
+  _buildVariableScopes(resolved, scopeConfig, options = {}) {
     const scope = options.scope || "page";
-    const globalNames = options.globalVariableNames
-      || Object.keys(variableStore.globalVariablesConfig || {});
-    const currentNames = Object.keys(variablesConfig || {});
+    const currentNames = getVariableNames(scopeConfig);
     const pick = names => Object.fromEntries(
       names.filter(name => Object.prototype.hasOwnProperty.call(resolved, name))
         .map(name => [name, resolved[name]])
@@ -287,7 +285,7 @@ class VariableEngine {
       return { Global: pick(currentNames), Page: {}, Pages: options.pages || variableStore.getPagesResolved() };
     }
     return {
-      Global: pick(globalNames),
+      Global: { ...(options.globalValues || variableStore.globalVariablesResolved) },
       Page: pick(currentNames),
       Pages: options.pages || variableStore.getPagesResolved(),
     };
@@ -310,21 +308,19 @@ class VariableEngine {
       const pageKey = page.id || `page_${pageIndex + 1}`;
       pageByKey.set(pageKey, { page, pageIndex });
       const cached = variableStore.pageVariablesResolved[pageIndex] || {};
-      values[pageKey] = {};
-      Object.entries(page.variables || {}).forEach(([name, definition]) => {
-        const value = Object.prototype.hasOwnProperty.call(cached, name)
-          ? cached[name]
-          : (Object.prototype.hasOwnProperty.call(page._resolved || {}, name)
-            ? page._resolved[name]
-            : definition?.value);
-        values[pageKey][name] = value;
-        nodes.set(`${pageKey}.${name}`, { pageKey, name, definition });
-      });
+      values[pageKey] = getScopeValues(page, cached);
+      for (const name of getVariableNames(page)) {
+        nodes.set(`${pageKey}.${name}`, {
+          pageKey, name,
+          computed: isComputed(page, name),
+          expression: getComputedExpression(page.computed?.[name]),
+        });
+      }
     });
 
     const dependenciesFor = node => {
-      if (node.definition?.eval === undefined) return [];
-      const expression = String(node.definition.eval || "");
+      if (!node.computed) return [];
+      const expression = String(node.expression ?? "");
       const dependencies = new Set();
       for (const match of expression.matchAll(/\bPage\.([A-Za-z_$][A-Za-z0-9_$]*)/g)) {
         const dependency = `${node.pageKey}.${match[1]}`;
@@ -357,11 +353,11 @@ class VariableEngine {
       }
       visiting.delete(nodeId);
 
-      if (node.definition?.eval !== undefined) {
+      if (node.computed) {
         values[node.pageKey][node.name] = cyclic.has(nodeId)
           ? null
           : await this.evaluateExpression(
-            node.definition.eval,
+            node.expression,
             { ...globalValues, ...values[node.pageKey] },
             {
               Global: { ...globalValues },
@@ -393,7 +389,7 @@ class VariableEngine {
       // Only computed nodes were freshly evaluated and need their cache updated.
       for (const nodeId of completed) {
         const node = nodes.get(nodeId);
-        if (!node || node.definition?.eval === undefined) continue;
+        if (!node || !node.computed) continue;
         const pageEntry = pageByKey.get(node.pageKey);
         if (!pageEntry) continue;
         if (!pageEntry.page._resolved) pageEntry.page._resolved = {};
@@ -418,7 +414,7 @@ class VariableEngine {
     const nodes = new Set();
     for (const [pageIndex, page] of (config?.pages || []).entries()) {
       const pageKey = page.id || `page_${pageIndex + 1}`;
-      for (const name of Object.keys(page.variables || {})) nodes.add(`${pageKey}.${name}`);
+      for (const name of getVariableNames(page)) nodes.add(`${pageKey}.${name}`);
     }
 
     const reverseDependencies = new Map();
@@ -429,10 +425,9 @@ class VariableEngine {
 
     for (const [pageIndex, page] of (config?.pages || []).entries()) {
       const pageKey = page.id || `page_${pageIndex + 1}`;
-      for (const [name, definition] of Object.entries(page.variables || {})) {
-        if (definition?.eval === undefined) continue;
+      for (const [name, entry] of Object.entries(page.computed || {})) {
         const dependent = `${pageKey}.${name}`;
-        const expression = String(definition.eval || "");
+        const expression = String(getComputedExpression(entry) ?? "");
         for (const match of expression.matchAll(/\bPage\.([A-Za-z_$][A-Za-z0-9_$]*)/g)) {
           const dependency = `${pageKey}.${match[1]}`;
           if (nodes.has(dependency)) addReverseDependency(dependency, dependent);
@@ -463,7 +458,7 @@ class VariableEngine {
   /**
    * Topological sort of variables
    */
-  _topologicalSort(dependencies, varsToResolve, variablesConfig) {
+  _topologicalSort(dependencies, varsToResolve, scopeConfig) {
     const sorted = [];
     const completed = new Set();
     const visiting = new Set();
@@ -485,10 +480,10 @@ class VariableEngine {
 
     if (varsToResolve) {
       for (const varName of varsToResolve) {
-        if (varName in variablesConfig) visit(varName);
+        if (hasVariable(scopeConfig, varName)) visit(varName);
       }
     } else {
-      for (const varName of Object.keys(variablesConfig)) visit(varName);
+      for (const varName of getVariableNames(scopeConfig)) visit(varName);
     }
 
     return sorted;
@@ -515,9 +510,9 @@ class VariableEngine {
   /**
    * Get variables affected by commands (those using integrations)
    */
-  getAffectedVariables(commands, variablesConfig) {
+  getAffectedVariables(commands, scopeConfig) {
     const affected = new Set();
-    if (!variablesConfig) return affected;
+    if (!scopeConfig) return affected;
 
     // Find integration calls in commands
     const integrationCalls = new Set();
@@ -532,8 +527,8 @@ class VariableEngine {
     }
 
     // Find variables that use these integrations
-    for (const [varName, varConfig] of Object.entries(variablesConfig)) {
-      const expr = String(varConfig.eval || '');
+    for (const [varName, entry] of Object.entries(scopeConfig.computed || {})) {
+      const expr = String(getComputedExpression(entry) ?? '');
       for (const integration of integrationCalls) {
         if (expr.includes(integration + '.')) {
           affected.add(varName);
@@ -548,12 +543,12 @@ class VariableEngine {
   /**
    * Get dependent variables (variables that depend on changed ones)
    */
-  getDependentVariables(variablesConfig, changedVars, options = {}) {
-    if (!variablesConfig) return new Set();
+  getDependentVariables(scopeConfig, changedVars, options = {}) {
+    if (!scopeConfig) return new Set();
 
     const changedSet = changedVars instanceof Set ? changedVars : new Set(Array.isArray(changedVars) ? changedVars : [changedVars]);
     const namespace = options.scope === "global" ? "Global" : "Page";
-    const dependencies = this._buildDependencyGraph(variablesConfig, namespace);
+    const dependencies = this._buildDependencyGraph(scopeConfig, namespace);
 
     // Build reverse dependency map
     const reverseDeps = new Map();

@@ -7,6 +7,8 @@
 import OBR from "@owlbear-rodeo/sdk";
 import { ensureOBRReady } from "./config.js";
 import { createDebugLogger } from "./debugMode.js";
+import { GLOBAL_STATE_ID } from "./configSchema.js";
+import { isComputed } from "./variableScope.js";
 
 // Debug mode constants
 const logger = createDebugLogger("storage");
@@ -15,18 +17,20 @@ const logger = createDebugLogger("storage");
 let roomIdCache = null;
 
 // In-memory cache for runtime state (maps pageId -> varName -> value)
-let evaluatedVariablesCache = {};
+let runtimeStateCache = {};
 let pageIndexToId = new Map();
+let stateNamesByScope = null;
 
 // Batching system - accumulate changes before writing
 let pendingChanges = {};
+let storageDirty = false;
 let saveBatchTimer = null;
 const BATCH_DEBOUNCE_MS = 150; // Wait 150ms to batch multiple changes
 
 /**
- * Get room-scoped key for storing evaluated variables
+ * Get room-scoped key for storing runtime state
  */
-async function getRoomScopedEvaluatedVarsKey() {
+async function getRoomScopedStateKey() {
   if (!roomIdCache) {
     await ensureOBRReady();
     const roomId = (window.OBR && OBR.room && OBR.room.id)
@@ -34,26 +38,28 @@ async function getRoomScopedEvaluatedVarsKey() {
       : (OBR.room && typeof OBR.room.getId === 'function' 
         ? await OBR.room.getId() 
         : 'unknown');
+    // Keep the existing disk key so saved state survives the engine cleanup.
     roomIdCache = `macroHero_evaluatedVariables_${roomId}`;
   }
   return roomIdCache;
 }
 
 /**
- * Load all evaluated variables from localStorage (with caching)
+ * Load all runtime state from localStorage (with caching)
  * Called once at startup to prime the cache
  */
-export async function loadAllEvaluatedVariables() {
-  const key = await getRoomScopedEvaluatedVarsKey();
+export async function loadAllRuntimeState() {
+  const key = await getRoomScopedStateKey();
   try {
     const json = localStorage.getItem(key);
-    evaluatedVariablesCache = json ? JSON.parse(json) : {};
-    logger.log("Evaluated variables loaded from localStorage");
-    return evaluatedVariablesCache;
+    const parsed = json ? JSON.parse(json) : {};
+    runtimeStateCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    logger.log("Runtime state loaded from localStorage");
+    return runtimeStateCache;
   } catch (error) {
-    logger.error('Error loading evaluated variables:', error);
-    evaluatedVariablesCache = {};
-    return evaluatedVariablesCache;
+    logger.error('Error loading runtime state:', error);
+    runtimeStateCache = {};
+    return runtimeStateCache;
   }
 }
 
@@ -68,44 +74,68 @@ export async function configureRuntimeStateStorage(config) {
     pageIndexToId.set(index, page?.id || String(index));
   });
 
-  if (!Object.keys(evaluatedVariablesCache).length) {
-    await loadAllEvaluatedVariables();
+  if (!Object.keys(runtimeStateCache).length) {
+    await loadAllRuntimeState();
   }
 
   let migrated = false;
   for (const [previousId, nextId] of Object.entries(config?._migration?.pageIdRenames || {})) {
-    if (!evaluatedVariablesCache[previousId]) continue;
-    evaluatedVariablesCache[nextId] = {
-      ...(evaluatedVariablesCache[nextId] || {}),
-      ...evaluatedVariablesCache[previousId],
+    if (!runtimeStateCache[previousId]) continue;
+    runtimeStateCache[nextId] = {
+      ...(runtimeStateCache[nextId] || {}),
+      ...runtimeStateCache[previousId],
     };
-    delete evaluatedVariablesCache[previousId];
+    delete runtimeStateCache[previousId];
     migrated = true;
   }
-  for (const [legacyKey, values] of Object.entries({ ...evaluatedVariablesCache })) {
+  for (const [legacyKey, values] of Object.entries({ ...runtimeStateCache })) {
     if (!/^\d+$/.test(legacyKey)) continue;
 
     const pageId = pageIndexToId.get(Number(legacyKey));
     if (!pageId) continue;
 
-    evaluatedVariablesCache[pageId] = {
-      ...(evaluatedVariablesCache[pageId] || {}),
+    runtimeStateCache[pageId] = {
+      ...(runtimeStateCache[pageId] || {}),
       ...(values || {}),
     };
-    delete evaluatedVariablesCache[legacyKey];
+    delete runtimeStateCache[legacyKey];
     migrated = true;
   }
 
   const variableRenames = config?._migration?.variableRenames;
   if (variableRenames) {
-    migrated = migrateRuntimeVariableNames("__global", variableRenames.global) || migrated;
+    migrated = migrateRuntimeVariableNames(GLOBAL_STATE_ID, variableRenames.global) || migrated;
     for (const [pageId, renames] of Object.entries(variableRenames.pages || {})) {
       migrated = migrateRuntimeVariableNames(pageId, renames) || migrated;
     }
   }
 
+  stateNamesByScope = new Map([
+    [GLOBAL_STATE_ID, config?.global],
+    ...(config?.pages || []).map(page => [page.id, page]),
+  ].map(([key, scope]) => [
+    key, new Set(Object.keys(scope?.state || {}).filter(name => !isComputed(scope, name))),
+  ]));
+
+  // Old caches could contain calculated values or removed declarations.
+  // Only declared mutable state belongs in persistent runtime storage.
+  for (const [scopeKey, values] of Object.entries(runtimeStateCache)) {
+    const names = stateNamesByScope.get(scopeKey);
+    if (!names || !values || typeof values !== 'object') {
+      delete runtimeStateCache[scopeKey];
+      migrated = true;
+      continue;
+    }
+    for (const name of Object.keys(values)) {
+      if (names.has(name)) continue;
+      delete values[name];
+      migrated = true;
+    }
+  }
+
   if (migrated) {
-    pendingChanges = { ...evaluatedVariablesCache };
+    pendingChanges = { ...runtimeStateCache };
+    storageDirty = true;
     await flushPendingChanges();
     logger.log("Migrated runtime state from page indexes to page ids");
   }
@@ -114,7 +144,7 @@ export async function configureRuntimeStateStorage(config) {
 }
 
 function migrateRuntimeVariableNames(scopeKey, renames = {}) {
-  const values = evaluatedVariablesCache[scopeKey];
+  const values = runtimeStateCache[scopeKey];
   if (!values || typeof values !== "object") return false;
   let migrated = false;
   for (const [previousName, nextName] of Object.entries(renames || {})) {
@@ -136,58 +166,70 @@ function resolveStateScopeKey(pageRef) {
 }
 
 /**
- * Load evaluated variables for a specific page
+ * Load runtime state for a specific page
  */
-export async function loadEvaluatedVariablesForPage(pageRef) {
+export async function loadRuntimeStateForPage(pageRef) {
   // Ensure cache is primed
-  if (!Object.keys(evaluatedVariablesCache).length) {
-    await loadAllEvaluatedVariables();
+  if (!Object.keys(runtimeStateCache).length) {
+    await loadAllRuntimeState();
   }
-  return evaluatedVariablesCache[resolveStateScopeKey(pageRef)] || {};
+  return runtimeStateCache[resolveStateScopeKey(pageRef)] || {};
 }
 
 /**
- * Get evaluated variable value directly from cache
+ * Get runtime state directly from cache
  */
-export function getEvaluatedVariable(pageRef, varName) {
-  return evaluatedVariablesCache[resolveStateScopeKey(pageRef)]?.[varName];
+export function getRuntimeStateValue(pageRef, varName) {
+  return runtimeStateCache[resolveStateScopeKey(pageRef)]?.[varName];
 }
 
 /**
  * Update a variable and queue it for saving
  * This batches multiple updates into a single localStorage write
  */
-export async function updateEvaluatedVariable(pageRef, varName, value) {
+export async function updateRuntimeState(pageRef, varName, value) {
   const scopeKey = resolveStateScopeKey(pageRef);
+  if (!stateNamesByScope?.get(scopeKey)?.has(varName)) {
+    throw new Error(`State not declared: ${scopeKey}.${varName}`);
+  }
 
   // Update in-memory cache immediately
-  if (!evaluatedVariablesCache[scopeKey]) {
-    evaluatedVariablesCache[scopeKey] = {};
+  if (!runtimeStateCache[scopeKey]) {
+    runtimeStateCache[scopeKey] = {};
   }
-  evaluatedVariablesCache[scopeKey][varName] = value;
+  runtimeStateCache[scopeKey][varName] = value;
   
   // Track the change for batching
   if (!pendingChanges[scopeKey]) {
     pendingChanges[scopeKey] = {};
   }
   pendingChanges[scopeKey][varName] = value;
+  storageDirty = true;
   
   // Schedule a batched write
   await scheduleBatchSave();
   
-    logger.log(`Variable queued: ${scopeKey}.${varName}`);
+  logger.log(`State queued: ${scopeKey}.${varName}`);
 }
 
-export async function renameEvaluatedPageScope(previousId, nextId) {
+export async function renameRuntimeStatePageScope(previousId, nextId) {
   if (!previousId || !nextId || previousId === nextId) return false;
-  if (!Object.keys(evaluatedVariablesCache).length) await loadAllEvaluatedVariables();
-  if (!evaluatedVariablesCache[previousId]) return false;
-  evaluatedVariablesCache[nextId] = {
-    ...(evaluatedVariablesCache[nextId] || {}),
-    ...evaluatedVariablesCache[previousId],
+  if (!Object.keys(runtimeStateCache).length) await loadAllRuntimeState();
+  if (!runtimeStateCache[previousId]) return false;
+  runtimeStateCache[nextId] = {
+    ...(runtimeStateCache[nextId] || {}),
+    ...runtimeStateCache[previousId],
   };
-  delete evaluatedVariablesCache[previousId];
-  pendingChanges = { ...evaluatedVariablesCache };
+  delete runtimeStateCache[previousId];
+  if (stateNamesByScope?.has(previousId)) {
+    stateNamesByScope.set(nextId, stateNamesByScope.get(previousId));
+    stateNamesByScope.delete(previousId);
+  }
+  for (const [index, pageId] of pageIndexToId) {
+    if (pageId === previousId) pageIndexToId.set(index, nextId);
+  }
+  pendingChanges = { ...runtimeStateCache };
+  storageDirty = true;
   await flushPendingChanges();
   logger.log(`Runtime state scope renamed: ${previousId} -> ${nextId}`);
   return true;
@@ -205,19 +247,20 @@ async function scheduleBatchSave() {
   
   // Schedule new timer
   saveBatchTimer = setTimeout(async () => {
-    if (Object.keys(pendingChanges).length === 0) {
+    if (!storageDirty) {
       return;
     }
     
     try {
-      const key = await getRoomScopedEvaluatedVarsKey();
-      const json = JSON.stringify(evaluatedVariablesCache);
+      const key = await getRoomScopedStateKey();
+      const json = JSON.stringify(runtimeStateCache);
       localStorage.setItem(key, json);
       const sizeKB = (new Blob([json]).size / 1024).toFixed(2);
-      logger.log(`Batch saved evaluated variables (${sizeKB}KB)`);
+      logger.log(`Batch saved runtime state (${sizeKB}KB)`);
       
       // Clear pending changes after successful save
       pendingChanges = {};
+      storageDirty = false;
     } catch (error) {
       logger.error('Error during batch save:', error);
       // Keep pending changes for retry
@@ -237,34 +280,38 @@ export async function flushPendingChanges() {
     saveBatchTimer = null;
   }
   
-  if (Object.keys(pendingChanges).length === 0) {
+  if (!storageDirty) {
     logger.log("No pending changes to flush");
     return;
   }
   
   try {
-    const key = await getRoomScopedEvaluatedVarsKey();
-    const json = JSON.stringify(evaluatedVariablesCache);
+    const key = await getRoomScopedStateKey();
+    const json = JSON.stringify(runtimeStateCache);
     localStorage.setItem(key, json);
     const sizeKB = (new Blob([json]).size / 1024).toFixed(2);
-    logger.log(`Flushed evaluated variables (${sizeKB}KB)`);
+    logger.log(`Flushed runtime state (${sizeKB}KB)`);
     pendingChanges = {};
+    storageDirty = false;
   } catch (error) {
     logger.error('Error flushing changes:', error);
   }
 }
 
 /**
- * Clear all evaluated variables (resets to defaults)
+ * Clear all persisted state (resets to defaults)
  */
-export async function clearAllEvaluatedVariables() {
-  evaluatedVariablesCache = {};
+export async function clearAllRuntimeState() {
+  runtimeStateCache = {};
   pendingChanges = {};
+  storageDirty = false;
+  if (saveBatchTimer) clearTimeout(saveBatchTimer);
+  saveBatchTimer = null;
   
   try {
-    const key = await getRoomScopedEvaluatedVarsKey();
+    const key = await getRoomScopedStateKey();
     localStorage.removeItem(key);
-    logger.log("All evaluated variables cleared");
+    logger.log("All runtime state cleared");
   } catch (error) {
     logger.error('Error clearing variables:', error);
   }
@@ -274,12 +321,12 @@ export async function clearAllEvaluatedVariables() {
  * Get cache statistics for debugging
  */
 export function getStorageStats() {
-  const totalVars = Object.values(evaluatedVariablesCache).reduce((sum, page) => sum + Object.keys(page).length, 0);
+  const totalVars = Object.values(runtimeStateCache).reduce((sum, page) => sum + Object.keys(page).length, 0);
   const pendingCount = Object.values(pendingChanges).reduce((sum, page) => sum + Object.keys(page).length, 0);
   
   return {
     totalVariables: totalVars,
-    pageCount: Object.keys(evaluatedVariablesCache).length,
+    pageCount: Object.keys(runtimeStateCache).length,
     pendingChanges: pendingCount,
     isSaving: saveBatchTimer !== null
   };
