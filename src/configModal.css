@@ -1246,27 +1246,12 @@ body {
 .live-component .live-toggle {
   pointer-events: none;
 }
-.live-component h3 {
+.live-component > h3 {
   margin: 2px 0;
   color: var(--component-color, var(--text));
   font-size: 1.25em;
 }
-.live-component p {
-  margin: 0;
-  color: var(--text2);
-  line-height: 1.42;
-  white-space: pre-wrap;
-}
-.live-markdown > :first-child { margin-top: 0; }
-.live-markdown > :last-child { margin-bottom: 0; }
-.live-markdown ul,
-.live-markdown ol { margin: 5px 0; padding-left: 20px; }
-.live-markdown code {
-  padding: 1px 3px;
-  background: var(--control);
-  border-radius: 3px;
-}
-.live-component hr {
+.live-component > hr {
   margin: 5px 0;
   border: 0;
   border-top: 1px solid var(--component-color, var(--border2));

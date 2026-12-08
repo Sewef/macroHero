@@ -8,7 +8,8 @@ Shadow DOM.
 
 - `src/ui.js` mounts navigation and the active page, using keyed `repeat` lists.
   Reloading values retains the existing controls and their focus. Each page keeps
-  its scroll position; the header and horizontally scrolling tabs stay accessible.
+  its scroll position; the header and page tabs stay accessible. Page tabs wrap
+  onto multiple lines when the window is narrow.
   Runtime and Studio tabs share arrow-key, Home and End navigation.
 - `ComponentRegistry` maps configuration types to controllers. Checkboxes and
   toggles share a native-label controller; buttons and matrix buttons share an
@@ -53,6 +54,11 @@ smaller windows, moving the inspector below the workspace when needed.
 Standard fields are 28px tall and actions start at 30px, growing for multiline
 labels. Value placeholders reserve the same line height as resolved values,
 including inside stacks, so loading and refreshes do not move surrounding content.
+
+`markdown.css` gives runtime text and Studio previews the same compact typography:
+body text uses the small UI size, headings have a restrained scale, and paragraphs,
+lists and quotations use explicit short margins. Code blocks scroll horizontally
+within the text block. Tooltip typography remains separate for its smaller surface.
 
 Studio associates labels with native fields and code editors. Field errors appear
 beside the affected control. Its status distinguishes pending field edits, unsaved

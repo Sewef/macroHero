@@ -1,3 +1,5 @@
+@import './markdown.css';
+
 /* Text and sections */
 .mh-layout-title {
   margin: var(--spacing-md) 0 var(--spacing-sm);
@@ -14,42 +16,8 @@
 }
 
 .mh-layout-text {
-  padding: var(--spacing-xs) 0;
-  color: var(--mh-text-secondary);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
+  padding: 2px 0;
 }
-
-.mh-layout-text b,
-.mh-layout-text strong { color: var(--mh-text); font-weight: 700; }
-.mh-layout-text i,
-.mh-layout-text em { font-style: italic; }
-.mh-layout-text u { text-decoration: underline; }
-.mh-layout-text del { text-decoration: line-through; opacity: 0.75; }
-.mh-layout-text code {
-  padding: 1px 4px;
-  color: var(--mh-text);
-  background: var(--mh-control);
-  border: 1px solid var(--mh-border);
-  border-radius: var(--radius-sm);
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  font-size: var(--font-sm);
-}
-.mh-layout-text a {
-  color: var(--mh-accent-hover);
-  text-decoration: underline;
-}
-.mh-layout-text hr {
-  margin: var(--spacing-sm) 0;
-  border: none;
-  border-top: 1px solid var(--mh-border);
-}
-.mh-layout-text ul,
-.mh-layout-text ol {
-  margin: var(--spacing-xs) 0;
-  padding-left: var(--spacing-lg);
-}
-.mh-layout-text li { margin: 2px 0; }
 
 .mh-layout-divider {
   height: 0;

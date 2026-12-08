@@ -90,14 +90,12 @@ body {
 
 .mh-pagebar {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   flex-shrink: 0;
   align-items: center;
   gap: var(--spacing-xs);
   min-width: 0;
   padding: var(--spacing-xs) var(--spacing-sm);
-  overflow-x: auto;
-  scrollbar-width: thin;
   background: var(--mh-surface);
   border-bottom: 1px solid var(--mh-border);
 }

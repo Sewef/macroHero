@@ -1,0 +1,79 @@
+/* Compact rich text shared by runtime blocks and Studio previews. */
+:is(.mh-layout-text, .live-markdown) {
+  --markdown-text: var(--mh-text-secondary, var(--text2));
+  --markdown-strong: var(--mh-text, var(--text));
+  --markdown-control: var(--mh-control, var(--control));
+  --markdown-border: var(--mh-border, var(--border));
+  --markdown-link: var(--mh-accent-hover, var(--accent));
+  color: var(--markdown-text);
+  font-size: var(--font-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+:is(.mh-layout-text, .live-markdown) :is(h1, h2, h3, h4, h5, h6) {
+  margin: 8px 0 3px;
+  color: var(--markdown-strong);
+  font-size: inherit;
+  font-weight: 700;
+  line-height: 1.3;
+}
+:is(.mh-layout-text, .live-markdown) h1 { font-size: var(--font-md); }
+:is(.mh-layout-text, .live-markdown) h2 { font-size: var(--font-base); }
+:is(.mh-layout-text, .live-markdown) :is(h4, h5, h6) { font-weight: 600; }
+:is(.mh-layout-text, .live-markdown) p {
+  margin: 0 0 4px;
+  white-space: normal;
+}
+:is(.mh-layout-text, .live-markdown) :is(b, strong) { color: var(--markdown-strong); font-weight: 700; }
+:is(.mh-layout-text, .live-markdown) :is(i, em) { font-style: italic; }
+:is(.mh-layout-text, .live-markdown) u { text-decoration: underline; }
+:is(.mh-layout-text, .live-markdown) del { text-decoration: line-through; opacity: 0.75; }
+:is(.mh-layout-text, .live-markdown) a { color: var(--markdown-link); text-decoration: underline; }
+:is(.mh-layout-text, .live-markdown) :is(ul, ol) { margin: 4px 0; padding-left: 18px; }
+:is(.mh-layout-text, .live-markdown) li { margin: 1px 0; }
+:is(.mh-layout-text, .live-markdown) li > :is(ul, ol) { margin-block: 2px; }
+:is(.mh-layout-text, .live-markdown) blockquote {
+  margin: 4px 0;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--markdown-border);
+}
+:is(.mh-layout-text, .live-markdown) code {
+  padding: 1px 3px;
+  color: var(--markdown-strong);
+  background: var(--markdown-control);
+  border: 1px solid var(--markdown-border);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.92em;
+}
+:is(.mh-layout-text, .live-markdown) pre {
+  max-width: 100%;
+  margin: 4px 0;
+  padding: 6px;
+  overflow-x: auto;
+  color: var(--markdown-strong);
+  background: var(--markdown-control);
+  border: 1px solid var(--markdown-border);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.92em;
+  line-height: inherit;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+:is(.mh-layout-text, .live-markdown) pre code {
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+}
+:is(.mh-layout-text, .live-markdown) hr {
+  margin: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--markdown-border);
+}
+:is(.mh-layout-text, .live-markdown) > :first-child,
+:is(.mh-layout-text, .live-markdown) :is(blockquote, li) > :first-child { margin-top: 0; }
+:is(.mh-layout-text, .live-markdown) > :last-child,
+:is(.mh-layout-text, .live-markdown) :is(blockquote, li) > :last-child { margin-bottom: 0; }
