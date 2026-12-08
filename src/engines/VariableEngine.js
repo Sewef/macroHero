@@ -341,6 +341,7 @@ class VariableEngine {
     };
 
     const completed = new Set();
+    const resultStatuses = new Map();
     const visiting = new Set();
     const cyclic = new Set();
     const visit = async (nodeId, path = []) => {
@@ -370,10 +371,10 @@ class VariableEngine {
             { Global: { ...globalValues }, Page: values[node.pageKey], Pages: values },
             { throwErrors: true },
           );
-          variableStore.setVariableStatus(node.name, 'ready', node.pageIndex);
+          resultStatuses.set(nodeId, { state: 'ready' });
         } catch (error) {
           values[node.pageKey][node.name] = null;
-          variableStore.setVariableStatus(node.name, 'error', node.pageIndex, error.message || String(error));
+          resultStatuses.set(nodeId, { state: 'error', message: error.message || String(error) });
         }
       }
       completed.add(nodeId);
@@ -386,12 +387,18 @@ class VariableEngine {
       if (nodes.has(nodeId)) await visit(nodeId);
     }
 
+    // Publish the value before its final status, without an await between them.
+    const publish = (nodeId, name, value, pageIndex) => {
+      variableStore.setVariableResolved(name, value, pageIndex);
+      const status = resultStatuses.get(nodeId);
+      if (status) variableStore.setVariableStatus(name, status.state, pageIndex, status.message);
+    };
     if (targetNodeIds === null) {
       for (const [pageKey, { page, pageIndex }] of pageByKey) {
         if (!page._resolved) page._resolved = {};
         Object.assign(page._resolved, values[pageKey]);
         Object.entries(values[pageKey]).forEach(([name, value]) => {
-          variableStore.setVariableResolved(name, value, pageIndex);
+          publish(`${pageKey}.${name}`, name, value, pageIndex);
         });
       }
     } else {
@@ -405,7 +412,7 @@ class VariableEngine {
         if (!pageEntry.page._resolved) pageEntry.page._resolved = {};
         const value = values[node.pageKey][node.name];
         pageEntry.page._resolved[node.name] = value;
-        variableStore.setVariableResolved(node.name, value, pageEntry.pageIndex);
+        publish(nodeId, node.name, value, pageEntry.pageIndex);
       }
     }
     return values;

@@ -28,6 +28,10 @@ Shadow DOM.
 
 Computed values publish loading, ready and error statuses through the store.
 Value fields distinguish missing data from errors and valid zero/false values.
+They retain the last successful result while refreshing, including empty results.
+Only the first load shows a placeholder; refreshes keep `aria-busy` set until the
+new value and its final status are published together. Failed results show an
+error and do not count as a usable cache on retry.
 `feedback.js` reports action and refresh progress/results, with persistent,
 dismissible errors. Buttons accept an optional `variant`: `default`, `primary`
 or `danger`. Empty pages and projects offer guidance to the settings editor.

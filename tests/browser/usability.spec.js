@@ -69,6 +69,65 @@ test('loading, empty, zero, false and failed values remain distinct and refresh 
   await expect(page.locator('.mh-value-content').nth(2)).toHaveText('4');
 });
 
+test('returning to a page keeps cached values until the refresh completes and still reports failures', async ({ page }) => {
+  await mount(page);
+  await page.evaluate(async () => {
+    window.reads = [];
+    window.harness.integrations.GoogleSheets.getValue = key => new Promise((resolve, reject) => window.reads.push({ key, resolve, reject }));
+    await window.harness.mount({ schemaVersion: 3, global: {}, pages: [
+      { id: 'first', label: 'First', state: {}, computed: {
+        first: 'GoogleSheets.getValue("first")', second: 'GoogleSheets.getValue("second")',
+      }, layout: ['first', 'second'].map(varName => ({ type: 'value', var: varName, label: varName })) },
+      { id: 'other', label: 'Other', layout: [] },
+    ] });
+  });
+  const values = page.locator('.mh-value-content');
+  const first = page.locator('.mh-layout-value').first();
+  const waitReads = count => expect.poll(() => page.evaluate(() => window.reads.length)).toBe(count);
+  const complete = (index, value) => page.evaluate(({ index, value }) => window.reads[index].resolve(value), { index, value });
+  await waitReads(1);
+  await expect(page.locator('[data-status="loading"]')).toHaveCount(2);
+  await complete(0, 10);
+  await waitReads(2);
+  await expect(first).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('[data-status="loading"]')).toHaveCount(2);
+  await complete(1, 20);
+  await expect(values).toHaveText(['10', '20']);
+  await page.getByRole('tab', { name: 'Other', exact: true }).click();
+  await page.getByRole('tab', { name: 'First', exact: true }).click();
+  await waitReads(3);
+  await expect(first).toHaveAttribute('aria-busy', 'true');
+  await expect(values).toHaveText(['10', '20']);
+  await expect(page.locator('[data-status="loading"]')).toHaveCount(0);
+  await complete(2, 30);
+  await waitReads(4);
+  await expect(values).toHaveText(['10', '20']);
+  await expect(page.locator('[data-status="refreshing"]')).toHaveCount(2);
+  await complete(3, 40);
+  await expect(values).toHaveText(['30', '40']);
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+
+  await page.evaluate(() => { window.refreshPromise = window.harness.reloadCurrentPage(); });
+  await waitReads(5);
+  await page.evaluate(() => window.reads[4].reject(new Error('Service unavailable')));
+  await waitReads(6);
+  await complete(5, 50);
+  await page.evaluate(() => window.refreshPromise);
+  await expect(values).toHaveText(['Unavailable', '50']);
+  await expect(first).toHaveAttribute('data-status', 'error');
+  await expect(page.locator('#uiFeedback [role="alert"]')).toContainText('Service unavailable');
+
+  await page.evaluate(() => { window.refreshPromise = window.harness.reloadCurrentPage(); });
+  await waitReads(7);
+  await expect(first).toHaveAttribute('data-status', 'loading');
+  await expect(values.last()).toHaveText('50');
+  await complete(6, 60);
+  await waitReads(8);
+  await complete(7, 70);
+  await page.evaluate(() => window.refreshPromise);
+  await expect(values).toHaveText(['60', '70']);
+});
+
 test('value heights remain stable through loading, resolution and refresh in each layout', async ({ page }) => {
   const raw = structuredClone(project);
   raw.pages[0].computed = { remote: 'GoogleSheets.getValue()' };
@@ -92,14 +151,19 @@ test('value heights remain stable through loading, resolution and refresh in eac
     await expect(page.locator('[data-status="loading"]')).toHaveCount(3);
     await page.waitForFunction(() => window.completeValue);
     const initial = await geometry();
-    for (const result of [123456, 0, false, null]) {
+    for (const result of [123456, 0, false, null, undefined, '']) {
       if (result !== 123456) {
         await page.evaluate(() => { window.refreshPromise = window.harness.reloadCurrentPage(); });
-        await expect(page.locator('[data-status="loading"]')).toHaveCount(3);
+        await expect(page.locator('[data-status="refreshing"]')).toHaveCount(3);
+        await expect(page.locator('[data-status="loading"]')).toHaveCount(0);
         expect(await geometry()).toEqual(initial);
       }
       await page.evaluate(result => window.completeValue(result), result);
+      await page.evaluate(() => window.refreshPromise);
       await expect(page.locator('[data-status="loading"]')).toHaveCount(0);
+      await expect(page.locator('[data-status="refreshing"]')).toHaveCount(0);
+      await expect(page.locator('.mh-layout-value').filter({ has: page.locator('.mh-value-label', { hasText: /^Remote$/ }) }).locator('.mh-value-content'))
+        .toHaveText(Array(3).fill(result == null || result === '' ? 'No data' : String(result)));
       expect(await geometry()).toEqual(initial);
     }
   }

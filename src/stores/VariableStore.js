@@ -56,7 +56,11 @@ class VariableStore {
   }
 
   setVariableStatus(name, state, pageIndex, message = '') {
-    const status = { state, message };
+    const previous = this.getVariableStatus(name, pageIndex);
+    const values = pageIndex == null ? this.globalVariablesResolved : this.pageVariablesResolved[pageIndex];
+    // A successful empty/undefined result is still a usable cached result.
+    const hasResult = previous?.hasResult ?? (values?.[name] !== undefined);
+    const status = { state, message, hasResult: state === 'ready' || (state === 'loading' && hasResult) };
     this.variableStatuses.set(`${pageIndex ?? 'global'}:${name}`, status);
     eventBus.emit('store:variableStatusChanged', name, status, pageIndex);
   }

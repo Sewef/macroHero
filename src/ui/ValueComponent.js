@@ -11,11 +11,13 @@ export class ValueComponent extends UIComponent {
     if (!variable) return this.missingVariable();
     let value = this.getResolvedValue(this.item.var);
     const status = variableStore.getVariableStatus(this.item.var, this.page._pageIndex);
-    const loading = status?.state === 'loading' || (isComputed(this.page, this.item.var) && value === undefined && status?.state !== 'error');
+    const pending = status?.state === 'loading' || (!status && isComputed(this.page, this.item.var) && value === undefined);
+    const loading = pending && !(status?.hasResult ?? (value !== undefined));
     const failed = status?.state === 'error';
     const empty = value == null || value === '';
+    const displayStatus = failed ? 'error' : pending ? (loading ? 'loading' : 'refreshing') : empty ? 'empty' : 'ready';
     if (typeof value === 'number') value = constrainValue(value, variable);
-    return html`<div class="mh-control mh-layout-value" data-status=${failed ? 'error' : loading ? 'loading' : empty ? 'empty' : 'ready'} aria-busy=${loading ? 'true' : 'false'}
+    return html`<div class="mh-control mh-layout-value" data-status=${displayStatus} aria-busy=${pending ? 'true' : 'false'}
       style=${this.styles()} ${ref(this.attachRoot)}>
       <span class="mh-field-label mh-value-label">${this.text(this.item.label ?? this.item.var)}</span>
       <span class="mh-value-content ${loading ? 'mh-loading' : ''}">${failed ? 'Unavailable' : loading ? 'Loading…' : empty ? 'No data' : String(value)}</span>
