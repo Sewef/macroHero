@@ -173,9 +173,6 @@ test('components commit state and preserve computed declarations as read-only', 
   page._pageIndex = 0;
   const services = {
     globalVariables: global,
-    getDependentVariables: (...args) => variableEngine.getDependentVariables(...args),
-    resolveVariables: async (scope, base, _callback, only) => variableEngine.resolveVariables(scope, base, only),
-    updateRenderedValue() {},
     async broadcastConfigUpdated() {},
   };
   const component = new UIComponent({ var: 'count' }, page, services);
@@ -195,15 +192,9 @@ test('counter edits keep the state value during deferred dependent resolution', 
   page._pageIndex = 0;
   const counter = new CounterComponent({ var: 'count' }, page, {
     globalVariables: global,
-    getDependentVariables: (...args) => variableEngine.getDependentVariables(...args),
-    resolveVariables: async (scope, base, callback, only) => {
-      const resolved = await variableEngine.resolveVariables(scope, base, only);
-      for (const name of only) callback(name, resolved[name]);
-    },
-    updateRenderedValue() {},
     async broadcastConfigUpdated() {},
   });
-  counter.updateCounterValue({ value: '7' }, counter.getVariable('count'), 'count');
+  counter.updateValue('7');
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(page._resolved.count, 7);
   assert.equal(page._resolved.doubled, 14);

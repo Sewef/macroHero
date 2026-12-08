@@ -12,7 +12,6 @@ import { variableEngine } from "./engines/VariableEngine.js";
 import { executionSandbox } from "./engines/ExecutionSandbox.js";
 import { eventBus } from "./events/EventBus.js";
 import { variableStore } from "./stores/VariableStore.js";
-import { updateRenderedValue } from "./ui.js";
 import { updateRuntimeState } from "./storage.js";
 import { GLOBAL_STATE_ID } from "./configSchema.js";
 import { getExpressionContext } from "./expressionHelpers.js";
@@ -271,7 +270,6 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
         const name = nodeId.slice(currentPrefix.length);
         const value = resolvedPages?.[currentKey]?.[name];
         crossPageResolvedCurrentVars.add(name);
-        updateRenderedValue(name, value, pageIndex);
         if (onVariableResolved) onVariableResolved(name, value);
       }
     }
@@ -308,7 +306,6 @@ export async function handleButtonClick(commands, page, globalVariables = {}, on
         if (allAffected.has(varName)) {
           page._resolved[varName] = value;
           variableStore.setVariableResolved(varName, value, pageIndex);
-          updateRenderedValue(varName, value, pageIndex);
 
           if (onVariableResolved) {
             onVariableResolved(varName, value);
@@ -360,7 +357,6 @@ async function applyVariableChange(page, pageIndex = 0, globalVariables = {}, va
   if (scope === 'global') {
     globalVariables[varName] = newValue;
     variableStore.setGlobalVariableResolved(varName, newValue);
-    updateRenderedValue(varName, newValue, null);
     if (persist) {
       await updateRuntimeState(GLOBAL_STATE_ID, varName, newValue);
     }
@@ -368,7 +364,6 @@ async function applyVariableChange(page, pageIndex = 0, globalVariables = {}, va
     page._variablesVersion = (page._variablesVersion || 0) + 1;
     page._resolved[varName] = newValue;
     variableStore.setVariableResolved(varName, newValue, pageIndex);
-    updateRenderedValue(varName, newValue, pageIndex);
 
     if (persist) {
       await updateRuntimeState(pageIndex, varName, newValue);
@@ -400,7 +395,6 @@ async function resolvePageDependents(page, pageIndex = 0, globalVariables = {}, 
     const depValue = resolvedDeps[depVarName];
     page._resolved[depVarName] = depValue;
     variableStore.setVariableResolved(depVarName, depValue, pageIndex);
-    updateRenderedValue(depVarName, depValue, pageIndex);
     logger.log('Updated dependent variable:', depVarName, '=', depValue);
   }
 }
@@ -422,7 +416,6 @@ async function resolveGlobalDependents(page, globalVariables, changedNames) {
     const value = resolved[name];
     globalVariables[name] = value;
     variableStore.setGlobalVariableResolved(name, value);
-    updateRenderedValue(name, value, null);
   }
   return new Set([...changedNames, ...dependentVars]);
 }

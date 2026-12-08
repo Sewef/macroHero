@@ -15,15 +15,15 @@ import { ValueComponent } from "./ValueComponent.js";
 import { DropdownComponent } from "./DropdownComponent.js";
 import { MatrixComponent } from "./MatrixComponent.js";
 import { DividerComponent } from "./DividerComponent.js";
-import { ToggleComponent } from "./ToggleComponent.js";
-import { UIComponent } from "./UIComponent.js";
+import { component } from './componentDirective.js';
 
 export class ComponentRegistry {
   static #registry = {
     button: ButtonComponent,
+    matrixButton: ButtonComponent,
     input: InputComponent,
     checkbox: CheckboxComponent,
-    toggle: ToggleComponent,
+    toggle: CheckboxComponent,
     counter: CounterComponent,
     text: TextComponent,
     title: TitleComponent,
@@ -54,40 +54,15 @@ export class ComponentRegistry {
   }
 
   /**
-   * Create a component instance
-   * @param {string} type - Component type
-   * @param {Object} item - Layout item configuration
-   * @param {Object} page - Current page object
-   * @param {Object} services - Services and callbacks
-   * @param {...any} args - Additional arguments for specific components
-   * @returns {Object} Component instance or null if type not found
-   */
-  static create(type, item, page, services, ...args) {
-    const ComponentClass = this.getComponent(type);
-    if (!ComponentClass) {
-      return null;
-    }
-    return new ComponentClass(item, page, services, ...args);
-  }
-
-  /**
    * Render a component by type
    * @param {string} type - Component type
    * @param {Object} item - Layout item configuration
    * @param {Object} page - Current page object
    * @param {Object} services - Services and callbacks
    * @param {...any} args - Additional arguments for specific components
-   * @returns {HTMLElement|null} Rendered element or null if type not found
+   * @returns {Object} Lit directive owning the component and its subscriptions
    */
   static render(type, item, page, services, ...args) {
-    const component = this.create(type, item, page, services, ...args);
-    if (!component) {
-      return null;
-    }
-    const element = component.render();
-    if (element) {
-      UIComponent.applyTooltip(element, item.tooltip, () => services.getVariableScopes(page));
-    }
-    return element;
+    return component(this.getComponent(type), item, page, services, ...args);
   }
 }

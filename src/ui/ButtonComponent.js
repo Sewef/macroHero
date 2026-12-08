@@ -1,128 +1,62 @@
-﻿/**
- * Button Component
- * Renders action buttons with command execution
- */
-
-import { UIComponent } from "./UIComponent.js";
-
+import { html, nothing } from 'lit';
+import { ref } from 'lit/directives/ref.js';
+import { UIComponent } from './UIComponent.js';
 
 export class ButtonComponent extends UIComponent {
+  constructor(...args) {
+    super(...args);
+    this.busy = false;
+  }
+
   render() {
-    const btn = this.createElement("button", "mh-layout-button");
-    this.applyColor(btn);
-
-    // Handle label with possible expressions
-    if (this.item.label && this.item.label.includes('{')) {
-      btn.textContent = "";
-      this.services.renderedExpressionElements.push({ element: btn, item: this.item, page: this.page });
-      const resolvedVars = { ...this.services.globalVariables, ...(this.page?._resolved || {}) };
-      this.services.evaluateItemText(this.item, resolvedVars, this.page)
-        .then(res => { btn.textContent = res; })
-        .catch(err => { this.handleError("Button", err); });
-    } else {
-      btn.textContent = this.item.label ?? "Button";
-    }
-
-    // Add command handler if onclick commands exist
-    const hasOnclick = this.item.onclick && Array.isArray(this.item.onclick) && this.item.onclick.length > 0;
-    const hasOnrightclick = this.item.onrightclick && Array.isArray(this.item.onrightclick) && this.item.onrightclick.length > 0;
-    if (hasOnclick) {
-      this.addEventListener(btn, "click", async () => {
-        await this.executeCommands(btn);
-      });
-    } else if (!hasOnrightclick) {
-      btn.disabled = true;
-    }
-
-    // Add right-click handler if onrightclick commands exist
-    if (this.item.onrightclick && Array.isArray(this.item.onrightclick) && this.item.onrightclick.length > 0) {
-      this.addEventListener(btn, "contextmenu", async (event) => {
-        event.preventDefault();
-        await this.executeRightClickCommands(btn);
-      });
-    }
-
-    return btn;
+    const item = this.item;
+    const matrix = this.presentation.matrix || item.type === 'matrixButton';
+    const actionable = item.onclick?.length || item.onrightclick?.length;
+    const icon = item.icon;
+    const iconIsUrl = icon && (icon.startsWith('http') || icon.includes('.'));
+    const styles = matrix ? {
+      '--matrix-button-color': item.color ? contrastColor(item.color) : undefined,
+      '--matrix-button-background': item.color,
+      '--matrix-button-outline': item.borderColor || item.color,
+    } : {};
+    return html`<button type="button"
+      class=${matrix ? `mh-action mh-matrix-button ${this.presentation.rectangle ? 'mh-matrix-button--rect' : ''}` : 'mh-action mh-layout-button'}
+      style=${this.styles(styles)} ${ref(this.attachRoot)}
+      ?disabled=${this.busy || !actionable} aria-busy=${this.busy ? 'true' : 'false'}
+      @click=${() => this.runCommands(item.onclick)}
+      @contextmenu=${event => {
+        if (item.onrightclick?.length) { event.preventDefault(); this.runCommands(item.onrightclick); }
+      }}>
+      ${matrix && icon ? (iconIsUrl
+        ? html`<img class="mh-matrix-icon mh-matrix-icon-img" src=${icon} alt="">`
+        : html`<span class="mh-matrix-icon">${icon}</span>`) : nothing}
+      ${matrix ? html`<span class="mh-matrix-label">${this.text(item.label ?? '')}</span>` : this.text(item.label ?? 'Button')}
+    </button>`;
   }
 
-  /**
-   * Execute right-click commands
-   * @param {HTMLElement} btn - Button element
-   */
-  async executeRightClickCommands(btn) {
-    btn.disabled = true;
+  async runCommands(commands) {
+    if (!commands?.length || this.busy) return;
+    this.busy = true;
+    this.requestUpdate();
     try {
-      const pageObj = (this.services.currentPage !== null && this.services.currentPage !== undefined) 
-        ? this.services.findPageByIndex(this.services.currentPage) 
-        : this.page;
-      const pageIndex = pageObj?._pageIndex ?? this.services.currentPage ?? 0;
-
-      const oldResolved = { ...pageObj._resolved };
-
-      const onVariableResolved = (varName, value) => {
-        const oldValue = oldResolved[varName];
-        if (oldValue !== value) {
-          pageObj._resolved[varName] = value;
-          this.services.updateRenderedValue(varName, value, pageIndex);
-        }
-      };
-
-      await this.services.handleButtonClick(
-        this.item.onrightclick,
-        pageObj,
-        this.services.globalVariables,
-        onVariableResolved,
-        pageIndex
-      );
-
-      await this.services.saveConfig(this.services.config)
-        .catch(err => this.handleError("Button", err));
+      await this.services.handleButtonClick(commands, this.page, this.services.globalVariables,
+        null, this.page._pageIndex ?? 0);
+      // State writes are already persisted by the executor. A button does not
+      // change the project definition and must not serialize it on each click.
       await this.services.broadcastConfigUpdated();
-    } catch (error) {
-      this.handleError("Button", error);
-    } finally {
-      btn.disabled = false;
-    }
+    } catch (error) { this.handleError('Button', error); }
+    finally { this.busy = false; this.requestUpdate(); }
   }
 
-  /**
-   * Execute button commands
-   * @param {HTMLElement} btn - Button element
-   */
-  async executeCommands(btn) {
-    btn.disabled = true;
-    try {
-      const pageObj = (this.services.currentPage !== null && this.services.currentPage !== undefined) 
-        ? this.services.findPageByIndex(this.services.currentPage) 
-        : this.page;
-      const pageIndex = pageObj?._pageIndex ?? this.services.currentPage ?? 0;
-
-      const oldResolved = { ...pageObj._resolved };
-
-      const onVariableResolved = (varName, value) => {
-        const oldValue = oldResolved[varName];
-        if (oldValue !== value) {
-          pageObj._resolved[varName] = value;
-          this.services.updateRenderedValue(varName, value, pageIndex);
-        }
-      };
-
-      await this.services.handleButtonClick(
-        this.item.onclick,
-        pageObj,
-        this.services.globalVariables,
-        onVariableResolved,
-        pageIndex
-      );
-
-      await this.services.saveConfig(this.services.config)
-        .catch(err => this.handleError("Button", err));
-      await this.services.broadcastConfigUpdated();
-    } catch (error) {
-      this.handleError("Button", error);
-    } finally {
-      btn.disabled = false;
-    }
-  }
 }
 
+function contrastColor(color) {
+  let rgb;
+  if (color.startsWith('#')) {
+    const hex = color.slice(1);
+    const expanded = hex.length === 3 ? [...hex].map(char => char + char).join('') : hex;
+    rgb = expanded.match(/.{2}/g)?.slice(0, 3).map(value => parseInt(value, 16));
+  } else if (color.startsWith('rgb')) rgb = color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
+  if (!rgb || rgb.length !== 3 || rgb.some(value => !Number.isFinite(value))) return 'black';
+  return (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114) > 127.5 ? 'black' : 'white';
+}

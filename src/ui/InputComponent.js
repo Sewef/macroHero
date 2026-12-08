@@ -1,125 +1,55 @@
-﻿/**
- * Input Component
- * Renders text input fields
- */
-
-import { isComputed } from "../variableScope.js";
-import { UIComponent } from "./UIComponent.js";
-
+import { html } from 'lit';
+import { ref } from 'lit/directives/ref.js';
+import { live } from 'lit/directives/live.js';
+import { isComputed } from '../variableScope.js';
+import { UIComponent } from './UIComponent.js';
 
 export class InputComponent extends UIComponent {
-  constructor(item, page, services, inStack = false) {
-    super(item, page, services);
-    this.inStack = inStack;
-    this.onUpdateDebounced = null;
+  constructor(...args) {
+    super(...args);
+    this.draft = null;
     this.updateTimer = null;
   }
 
   render() {
-    const container = this.createElement("div", "mh-layout-input");
-
-    const variable = this.getVariable(this.item.var);
-    if (!variable) {
-      container.innerHTML = `<div class="mh-value-error">Variable not found: ${this.item.var}</div>`;
-      return container;
-    }
-
-    // Create label
-    const label = this.createElement(this.inStack ? "span" : "label", "mh-input-label");
-    
-    if (!this.services.evaluateAndSetElementText(label, this.item, this.page)) {
-      label.textContent = this.inStack 
-        ? `${this.item.label ?? this.item.var}:` 
-        : (this.item.label ?? this.item.var);
-    }
-
-    // Create input field
-    const input = this.createElement("input");
-    input.type = "text";
-    input.disabled = isComputed(this.page, this.item.var);
-    input.className = "mh-input-field";
-    input.placeholder = this.item.placeholder ?? "Enter value";
-    
-    const currentValue = this.getResolvedValue(this.item.var, "");
-    input.value = currentValue;
-
-    this.registerElement(this.item.var, container);
-
-    // Handle value changes
-    this.addEventListener(input, "blur", () => {
-      this.handleInputChange(input, true);
-    });
-
-    // For onupdate, listen to input/change events with debounce
-    if (this.item.onupdate && Array.isArray(this.item.onupdate)) {
-      this.addEventListener(input, "input", () => {
-        this.handleInputChange(input, false);
-      });
-      this.addEventListener(input, "change", () => {
-        this.handleInputChange(input, false);
-      });
-    }
-
-    // Assemble container
-    if (this.inStack) {
-      container.style.display = 'flex';
-      container.style.flexDirection = 'row';
-      container.style.alignItems = 'center';
-      container.style.gap = '8px';
-      container.appendChild(label);
-      container.appendChild(input);
-    } else {
-      container.appendChild(label);
-      container.appendChild(input);
-    }
-    
-    return container;
+    if (!this.getVariable(this.item.var)) return this.missingVariable();
+    const label = this.text(this.item.label ?? this.item.var);
+    return html`<div class="mh-control mh-layout-input" style=${this.styles()} ${ref(this.attachRoot)}>
+      <span class="mh-field-label mh-input-label">${label}</span>
+      <input type="text" class="mh-field-input mh-input-field" placeholder=${this.item.placeholder ?? 'Enter value'}
+        aria-label=${label}
+        ?disabled=${isComputed(this.page, this.item.var)}
+        .value=${live(String(this.draft ?? this.getResolvedValue(this.item.var, '') ?? ''))}
+        @input=${event => this.handleInputChange(event.currentTarget, false)}
+        @change=${event => this.handleInputChange(event.currentTarget, true)}
+        @blur=${event => this.handleInputChange(event.currentTarget, true)}>
+    </div>`;
   }
 
-  /**
-   * Handle input value change
-   * @param {HTMLElement} input - Input element
-   * @param {boolean} isBlur - Whether this was called from blur event
-   */
-  async handleInputChange(input, isBlur = true) {
-    const newValue = input.value;
-
-    if (isBlur) {
-      // On blur, commit immediately without debounce
+  async handleInputChange(input, commit = true) {
+    const value = input.value;
+    this.draft = value;
+    clearTimeout(this.updateTimer);
+    const save = async () => {
+      this.updateTimer = null;
       try {
-        await this.commitVariableChange(this.item.var, newValue, {
-          componentName: "Input",
-          onupdateCommands: this.item.onupdate,
-        });
-      } catch (err) {
-        this.handleError('Input', err);
-      }
-    } else if (this.item.onupdate && Array.isArray(this.item.onupdate)) {
-      // On input/change, debounce the onupdate execution
-      clearTimeout(this.updateTimer);
-      this.updateTimer = setTimeout(async () => {
-        try {
-          await this.commitVariableChange(this.item.var, newValue, {
-            componentName: "Input",
-            onupdateCommands: this.item.onupdate,
-          });
-        } catch (err) {
-          this.handleError('Input', err);
+        if (value !== String(this.getResolvedValue(this.item.var, '') ?? '')) {
+          await this.commitVariableChange(this.item.var, value, { onupdateCommands: this.item.onupdate });
         }
-      }, 500);
-    }
+      } catch (error) { this.handleError('Input', error); }
+      this.draft = null;
+      this.requestUpdate();
+    };
+    if (commit) await save();
+    else if (this.item.onupdate?.length) this.updateTimer = setTimeout(save, 500);
   }
 
-  /**
-   * Clean up timers
-   */
+  variableChanged(name, value, pageIndex) {
+    if (name === this.item.var && pageIndex === this.page._pageIndex && value !== this.draft) this.draft = null;
+  }
+
   cleanup() {
-    if (this.updateTimer) {
-      clearTimeout(this.updateTimer);
-    }
-    if (this.onUpdateDebounced) {
-      this.onUpdateDebounced.cancel();
-    }
+    clearTimeout(this.updateTimer);
+    super.cleanup();
   }
 }
-

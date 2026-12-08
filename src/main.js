@@ -1,6 +1,6 @@
 import OBR from "@owlbear-rodeo/sdk";
 import { openConfigModal, loadConfig, loadConfigFromLocalStorage } from "./config.js";
-import { initUI, updateConfig, setGlobalVariables, reloadCurrentPage } from "./ui.js";
+import { initUI, updateConfig, setGlobalVariables, reloadCurrentPage, disposeUI } from "./ui.js";
 import { resolveVariables } from "./expressionEvaluator.js";
 import { initializeExpressions } from "./expressionHelpers.js";
 import { getGoogleSheetsCredentials } from "./commands/integrations/GoogleSheets.js";
@@ -39,6 +39,7 @@ document.getElementById("reloadBtn").onclick = reloadCurrentPage;
 
 // Ensure pending localStorage changes are saved before page unloads
 window.addEventListener('beforeunload', async () => {
+  disposeUI();
   await flushPendingChanges();
   // Also clean up broadcast subscriptions
   broadcastUnsubs.forEach(unsub => { try { unsub?.(); } catch (e) { /* ignore */ } });

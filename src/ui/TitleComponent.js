@@ -1,19 +1,9 @@
-/**
- * Title Component
- * Renders section titles
- */
-
-import { UIComponent } from "./UIComponent.js";
+import { html } from 'lit';
+import { ref } from 'lit/directives/ref.js';
+import { UIComponent } from './UIComponent.js';
 
 export class TitleComponent extends UIComponent {
   render() {
-    const title = this.createElement("h3", "mh-layout-title");
-    this.applyColor(title);
-
-    if (!this.services.evaluateAndSetElementText(title, this.item, this.page)) {
-      title.textContent = this.item.text ?? "";
-    }
-
-    return title;
+    return html`<h3 class="mh-layout-title" style=${this.styles()} ${ref(this.attachRoot)}>${this.text(this.item.text ?? '')}</h3>`;
   }
 }
