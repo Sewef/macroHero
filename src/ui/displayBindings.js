@@ -1,4 +1,4 @@
-import { parseExpressionAt } from 'acorn';
+import { parse, parseExpressionAt } from 'acorn';
 
 const textPartsCache = new Map();
 
@@ -42,7 +42,7 @@ function memberPath(node) {
   return parent ? (parent.includes('*') ? parent : [...parent, property]) : null;
 }
 
-export function displayDependencies(value, pageKey) {
+function collectDependencies(nodes, pageKey) {
   const dependencies = new Set();
   const addPath = path => {
     if (path[0] === 'Page') dependencies.add(`${pageKey}.${path[1] || '*'}`);
@@ -64,8 +64,42 @@ export function displayDependencies(value, pageKey) {
       else if (child && typeof child === 'object') visit(child, node);
     }
   };
-  for (const part of splitDisplayText(value)) if (part.ast) visit(part.ast);
+  for (const node of nodes) visit(node);
   return dependencies;
+}
+
+export function displayDependencies(value, pageKey) {
+  return collectDependencies(splitDisplayText(value).map(part => part.ast).filter(Boolean), pageKey);
+}
+
+export function scriptDependencies(source, pageKey) {
+  try {
+    return collectDependencies([parse(String(source || ''), {
+      ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true,
+    })], pageKey);
+  } catch { return null; }
+}
+
+export function scriptReferencesIdentifier(source, name) {
+  let program;
+  try {
+    program = parse(String(source || ''), { ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true });
+  } catch { return null; }
+  let found = false;
+  const visit = (node, parent = null) => {
+    if (!node || typeof node !== 'object' || found) return;
+    if (node.type === 'Identifier' && node.name === name
+      && !(parent?.type === 'MemberExpression' && parent.property === node && !parent.computed)
+      && !(parent?.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand)
+      && !(parent?.type === 'VariableDeclarator' && parent.id === node)) found = true;
+    for (const [key, child] of Object.entries(node)) {
+      if (key === 'start' || key === 'end') continue;
+      if (Array.isArray(child)) child.forEach(value => visit(value, node));
+      else if (child && typeof child === 'object') visit(child, node);
+    }
+  };
+  visit(program);
+  return found;
 }
 
 export function componentDependencies(item, pageKey) {

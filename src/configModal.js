@@ -455,7 +455,8 @@ OBR.onReady(() => {
         const validation = validateConfigShape(prepareConfigForSave(config));
         if (!validation.valid) throw new Error(formatValidationErrors(validation.errors));
         saveGoogleSheetsInputs();
-        if (!await saveStoredConfig(config)) throw new Error('Could not save the configuration to IndexedDB.');
+        const pageIdRenames = projectEditorMounted ? projectEditorModule.getPageIdRenames(config) : {};
+        if (!await saveStoredConfig(config, { pageIdRenames })) throw new Error('Could not save the configuration to IndexedDB.');
         savedConfigFingerprint = _configFingerprint(config);
         inspectorDraft = false;
         credentialsDirty = false;

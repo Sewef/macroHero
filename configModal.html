@@ -37,7 +37,13 @@
   <form id="configForm" onsubmit="return false;">
 
     <!-- ── PROJECT STUDIO ──────────────────────────── -->
-    <div id="editor-tab" class="tab-content active">
+    <div id="editor-tab" class="tab-content active" data-narrow-view="workspace">
+      <div class="narrow-view-switch" role="group" aria-label="Studio panels">
+        <button type="button" data-narrow-view="explorer" aria-pressed="false" disabled>Explorer</button>
+        <button type="button" data-narrow-view="workspace" aria-pressed="true" disabled>Layout</button>
+        <button type="button" data-narrow-view="properties" aria-pressed="false" disabled>Properties</button>
+        <button type="button" data-narrow-view="preview" aria-pressed="false" disabled>Preview</button>
+      </div>
       <div class="editor-layout">
         <aside class="editor-sidebar" aria-label="Project explorer">
           <div class="explorer-header">
@@ -62,28 +68,37 @@
                 <span class="section-title">Explorer</span>
               </div>
 
-              <button type="button" id="projectSettingsNav" class="project-tree-node project-tree-root">
-                <span class="tree-caret">◆</span>
-                <span class="project-tree-label">Application</span>
-              </button>
-
-              <div class="project-tree-branch">
-                <button type="button" id="globalVariablesNav" class="project-tree-node">
-                  <span class="tree-icon tree-icon-variable">V</span>
-                  <span class="project-tree-label">Global variables</span>
-                  <span id="globalIssuesBadge" class="tree-issue-badge" hidden>!</span>
-                  <span id="globalVariablesCount" class="tree-count">0</span>
+              <div class="project-tree-disclosure-row">
+                <button type="button" id="toggleApplication" class="tree-disclosure" aria-expanded="true" aria-controls="projectTreeContent" aria-label="Collapse application" title="Collapse application" disabled><span aria-hidden="true">▾</span></button>
+                <button type="button" id="projectSettingsNav" class="project-tree-node project-tree-root" disabled>
+                  <span class="tree-caret">◆</span>
+                  <span class="project-tree-label">Application</span>
                 </button>
+              </div>
+
+              <div id="projectTreeContent">
+              <div class="project-tree-branch">
+                <div class="project-tree-disclosure-row">
+                  <button type="button" id="toggleGlobalVariables" class="tree-disclosure" aria-expanded="true" aria-controls="globalVariablesList" aria-label="Collapse global variables" title="Collapse global variables" disabled><span aria-hidden="true">▾</span></button>
+                  <button type="button" id="globalVariablesNav" class="project-tree-node" disabled>
+                    <span class="tree-icon tree-icon-variable">V</span>
+                    <span class="project-tree-label">Global variables</span>
+                    <span id="globalIssuesBadge" class="tree-issue-badge" hidden>!</span>
+                    <span id="globalVariablesCount" class="tree-count">0</span>
+                  </button>
+                </div>
                 <div id="globalVariablesList" class="tree-variable-list"></div>
               </div>
 
               <div class="project-tree-branch screens-branch">
                 <div class="project-tree-group-head">
+                  <button type="button" id="togglePages" class="tree-disclosure" aria-expanded="true" aria-controls="pagesListSidebar" aria-label="Collapse pages" title="Collapse pages" disabled><span aria-hidden="true">▾</span></button>
                   <span class="tree-icon tree-icon-screen">▣</span>
                   <span class="project-tree-label">Pages</span>
-                  <button type="button" class="btn-icon btn-add" id="addPageBtn" title="Add page" aria-label="Add page">+</button>
+                  <button type="button" class="btn-icon btn-add" id="addPageBtn" title="Add page" aria-label="Add page" disabled>+</button>
                 </div>
                 <div id="pagesListSidebar" class="pages-list"></div>
+              </div>
               </div>
             </section>
           </div>

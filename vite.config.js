@@ -12,7 +12,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),
-        configModal: resolve(__dirname, "configModal.html")
+        configModal: resolve(__dirname, "configModal.html"),
+        studioPreview: resolve(__dirname, "studioPreview.html")
       }
     }
   }

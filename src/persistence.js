@@ -123,9 +123,21 @@ export async function readProject(roomId) {
   });
 }
 
-export async function writeProject(roomId, raw) {
+export async function writeProject(roomId, raw, { pageIdRenames = {} } = {}) {
   const config = prepareConfigForSave(raw);
-  return transact(roomId, ['projects', 'pages'], 'readwrite', async tx => {
+  const renames = Object.entries(pageIdRenames).filter(([previous, next]) => previous !== next);
+  return transact(roomId, renames.length ? ['projects', 'pages', 'state'] : ['projects', 'pages'], 'readwrite', async tx => {
+    if (renames.length) {
+      const records = await readStateInTransaction(tx, roomId);
+      const state = groupState(records);
+      const store = tx.objectStore('state');
+      for (const [previous] of renames) {
+        for (const name of Object.keys(state[previous] || {})) store.delete([previous, name]);
+      }
+      for (const [previous, next] of renames) {
+        for (const [name, value] of Object.entries(state[previous] || {})) store.put({ scope: next, name, value });
+      }
+    }
     const { importMigration, ...metadata } = await requestResult(tx.objectStore('projects').get(PROJECT_ID)) || { id: PROJECT_ID };
     await putProject(tx, config, metadata);
   });

@@ -64,6 +64,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -1268,15 +1269,15 @@ body {
   border-radius: 5px;
   font-weight: 700;
 }
-.live-matrixbutton.has-custom-color > .live-matrix-button {
+.live-kind-matrixbutton.has-custom-color > .live-matrix-button {
   color: var(--component-contrast, var(--text));
   background: var(--component-color);
 }
-.live-matrixbutton.has-custom-border > .live-matrix-button {
+.live-kind-matrixbutton.has-custom-border > .live-matrix-button {
   outline: 2px solid var(--component-border);
   outline-offset: -2px;
 }
-.live-matrixbutton.has-custom-color:not(.has-custom-border) > .live-matrix-button {
+.live-kind-matrixbutton.has-custom-color:not(.has-custom-border) > .live-matrix-button {
   outline: 2px solid var(--component-color);
   outline-offset: -2px;
 }
@@ -1380,7 +1381,7 @@ body {
 .live-container-stack { flex-direction: column; }
 .live-container-matrix {
   display: grid;
-  grid-template-columns: repeat(var(--preview-columns, 4), minmax(28px, 1fr));
+  grid-template-columns: repeat(var(--preview-columns, 4), minmax(0, 1fr));
   gap: 4px;
 }
 .live-empty {
@@ -1429,6 +1430,7 @@ body {
   padding: 24px;
   background: #20242c;
 }
+.runtime-preview { display: block; width: var(--preview-width); height: var(--preview-height); border: 0; background: var(--bg); }
 .preview-overlay-canvas > .live-preview-surface {
   width: min(var(--preview-width), 100%);
   min-height: min(var(--preview-height), 100%);

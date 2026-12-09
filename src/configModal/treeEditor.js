@@ -15,8 +15,9 @@ import { getStateDefault } from '../variableScope.js';
 import { deepClone } from '../utils.js';
 import { enhanceCodeEditors } from './codeEditors.js';
 import { parseMd } from '../ui/markdownUtils.js';
-import { enhanceForm, setFieldError, clearFormErrors } from './formFeedback.js';
-import { renameRuntimeStatePageScope } from '../storage.js';
+import { displayDependencies, scriptDependencies, scriptReferencesIdentifier, splitDisplayText } from '../ui/displayBindings.js';
+import { createElement, Columns3, Rows3, Grid3X3, MousePointer2, Hash, TextCursorInput, ToggleLeft, SquareCheck, List, Minus, Type, Text, Square, Play, Copy, Trash2, ArrowUp, ArrowDown, CornerUpLeft, GripVertical, ChevronDown, ChevronRight, ZoomIn, ZoomOut, Maximize2 } from 'lucide';
+import { enhanceForm, setFieldError, clearFieldError, clearFormErrors } from './formFeedback.js';
 
 let _inspectorDirty = false;
 let _config = null;
@@ -25,6 +26,8 @@ let _onConfigChange = null;
 let _selection = { kind: 'page' };
 let _activeWorkspace = 'screen-layout';
 const _collapsedBuilderPaths = new Set();
+const _collapsedExplorerBranches = new Set();
+const _expandedObjectPages = new Set();
 const _builderDragControllers = new WeakMap();
 let _tooltipsInstalled = false;
 let _tooltipEl = null;
@@ -36,19 +39,47 @@ let _historyRestoring = false;
 let _inspectorWidth = 320;
 let _draggedElement = null;
 let _dropTarget = null;
+let _designDrag = null;
+let _designZoom = null;
 let _suppressBuilderClickUntil = 0;
 let _previewResizeObserver = null;
 let _latestProjectIssues = [];
+let _pageIdRenames = {};
+let _savedPageIds = new Set();
 
 const HISTORY_LIMIT = 100;
 
 const MUTABLE_BIND_TYPES = new Set(['input', 'counter', 'checkbox', 'toggle', 'dropdown']);
 const READ_BIND_TYPES = new Set(['value']);
 const CONTAINER_TYPES = new Set(['row', 'stack', 'matrix']);
+const DESIGN_TOOLS = [
+  { label: 'Layout', items: [
+    { type: 'row', label: 'Row', icon: Columns3 }, { type: 'stack', label: 'Stack', icon: Rows3 },
+    { type: 'matrix', label: 'Matrix', icon: Grid3X3 },
+  ] },
+  { label: 'Controls', items: [
+    { type: 'button', label: 'Button', icon: MousePointer2 }, { type: 'matrixButton', label: 'Tile', icon: Square },
+    { type: 'input', label: 'Input', icon: TextCursorInput }, { type: 'counter', label: 'Counter', icon: Hash },
+    { type: 'toggle', label: 'Toggle', icon: ToggleLeft }, { type: 'checkbox', label: 'Checkbox', icon: SquareCheck },
+    { type: 'dropdown', label: 'Dropdown', icon: List },
+  ] },
+  { label: 'Content', items: [
+    { type: 'value', label: 'Value', icon: Hash }, { type: 'title', label: 'Title', icon: Type },
+    { type: 'text', label: 'Text', icon: Text }, { type: 'divider', label: 'Divider', icon: Minus },
+  ] },
+];
+
+function _icon(icon, size = 16) {
+  return createElement(icon, { width: size, height: size, 'aria-hidden': 'true' }).outerHTML;
+}
 
 export function initEditor(config, onChange) {
   _setInspectorDirty(false);
   _config = config;
+  _pageIdRenames = {};
+  _savedPageIds = new Set((config.pages || []).map(page => page.id));
+  _expandedObjectPages.clear();
+  if (config.pages?.[0]?.id) _expandedObjectPages.add(config.pages[0].id);
   _onConfigChange = onChange;
   _ensureConfigShape();
   _installTooltips();
@@ -56,16 +87,16 @@ export function initEditor(config, onChange) {
   _installStudioControls();
 
   const addPageBtn = document.getElementById('addPageBtn');
-  if (addPageBtn) addPageBtn.onclick = _addPage;
+  if (addPageBtn) { addPageBtn.onclick = _addPage; addPageBtn.disabled = false; }
 
   const addGlobalVarBtn = document.getElementById('addGlobalVariableBtn');
   if (addGlobalVarBtn) addGlobalVarBtn.onclick = () => _selectVariable('global', 'state', null);
 
   const projectSettingsNav = document.getElementById('projectSettingsNav');
-  if (projectSettingsNav) projectSettingsNav.onclick = _showProjectSettings;
+  if (projectSettingsNav) { projectSettingsNav.onclick = () => { _showProjectSettings(); if (_activeWorkspace === 'project') _setNarrowView('workspace'); }; projectSettingsNav.disabled = false; }
 
   const globalVariablesNav = document.getElementById('globalVariablesNav');
-  if (globalVariablesNav) globalVariablesNav.onclick = _showGlobalVariablesWorkspace;
+  if (globalVariablesNav) { globalVariablesNav.onclick = () => { _showGlobalVariablesWorkspace(); if (_activeWorkspace === 'variables') _setNarrowView('workspace'); }; globalVariablesNav.disabled = false; }
 
   renderSidebar();
   if (_config.pages?.length) {
@@ -111,7 +142,14 @@ export function buildConfigFromEditor() {
   };
 }
 
+export function getPageIdRenames(config) {
+  const ids = new Set((config.pages || []).map(page => page.id));
+  return Object.fromEntries(Object.entries(_pageIdRenames).filter(([previous, next]) => previous !== next && ids.has(next)));
+}
+
 export function renderSidebar() {
+  const sidebar = document.querySelector('.sidebar-body');
+  const scrollTop = sidebar?.scrollTop || 0;
   _latestProjectIssues = _collectProjectIssues();
   _renderGlobalFields();
   _renderGlobalVariables();
@@ -120,9 +158,14 @@ export function renderSidebar() {
   document.getElementById('globalVariablesNav')?.classList.toggle('active', _activeWorkspace === 'variables');
   _renderProjectSearchResults();
   _updateValidationUI(_latestProjectIssues);
+  if (sidebar) sidebar.scrollTop = scrollTop;
 }
 
 function _installStudioControls() {
+  document.querySelectorAll('.narrow-view-switch [data-narrow-view]').forEach(button => {
+    button.onclick = () => _setNarrowView(button.dataset.narrowView);
+    button.disabled = false;
+  });
   const search = document.getElementById('projectSearch');
   if (search && !search.dataset.bound) {
     search.dataset.bound = 'true';
@@ -130,6 +173,26 @@ function _installStudioControls() {
       _projectSearchQuery = search.value.trim().toLowerCase();
       _renderProjectSearchResults();
     });
+  }
+  for (const [buttonId, targetId, key, label] of [
+    ['toggleApplication', 'projectTreeContent', 'application', 'application'],
+    ['toggleGlobalVariables', 'globalVariablesList', 'global', 'global variables'],
+    ['togglePages', 'pagesListSidebar', 'pages', 'pages'],
+  ]) {
+    const button = document.getElementById(buttonId);
+    const target = document.getElementById(targetId);
+    if (!button || !target) continue;
+    const update = () => {
+      const collapsed = _collapsedExplorerBranches.has(key);
+      target.hidden = collapsed;
+      button.setAttribute('aria-expanded', String(!collapsed));
+      button.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${label}`);
+      button.title = button.getAttribute('aria-label');
+      button.firstElementChild.textContent = collapsed ? '▸' : '▾';
+    };
+    button.onclick = () => { _toggleExplorerBranch(key); update(); };
+    update();
+    button.disabled = false;
   }
 
   const undoBtn = document.getElementById('undoBtn');
@@ -183,6 +246,7 @@ function _installStudioControls() {
       const modifier = event.ctrlKey || event.metaKey;
       if (modifier && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        _setNarrowView('explorer');
         search?.focus();
         search?.select();
         return;
@@ -197,6 +261,36 @@ function _installStudioControls() {
       }
     });
   }
+}
+
+function _toggleExplorerBranch(key) {
+  if (_collapsedExplorerBranches.has(key)) _collapsedExplorerBranches.delete(key);
+  else _collapsedExplorerBranches.add(key);
+}
+
+function _setNarrowView(view) {
+  const editor = document.getElementById('editor-tab');
+  if (!editor) return;
+  if (view === 'explorer') {
+    editor.querySelector('.editor-layout')?.classList.remove('explorer-collapsed');
+    const expand = document.getElementById('expandExplorerBtn');
+    if (expand) expand.hidden = true;
+  }
+  editor.dataset.narrowView = view;
+  editor.querySelectorAll('.narrow-view-switch [data-narrow-view]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.narrowView === view));
+  });
+}
+
+function _updateNarrowViews() {
+  const editor = document.getElementById('editor-tab');
+  if (!editor) return;
+  const properties = editor.querySelector('.narrow-view-switch [data-narrow-view="properties"]');
+  const preview = editor.querySelector('.narrow-view-switch [data-narrow-view="preview"]');
+  if (properties) properties.disabled = !editor.querySelector('#propertyPanel');
+  if (preview) preview.disabled = !editor.querySelector('.design-surface');
+  if ((editor.dataset.narrowView === 'properties' && properties?.disabled)
+    || (editor.dataset.narrowView === 'preview' && preview?.disabled)) _setNarrowView('workspace');
 }
 
 function _installInspectorControls(container) {
@@ -228,6 +322,7 @@ function _historySnapshot() {
     schemaVersion: _config?.schemaVersion,
     global: _config?.global || {},
     pages: _config?.pages || [],
+    pageIdRenames: _pageIdRenames,
   });
 }
 
@@ -265,7 +360,10 @@ function _redo() {
 function _restoreHistorySnapshot(snapshot) {
   _historyRestoring = true;
   try {
-    _config = JSON.parse(snapshot);
+    const { pageIdRenames, ...config } = JSON.parse(snapshot);
+    _pageIdRenames = pageIdRenames || {};
+    _config = config;
+    if (_selection.kind === 'element') _selection = { kind: 'page' };
     _ensureConfigShape();
     _lastHistorySnapshot = _historySnapshot();
     if (_selectedPageIndex !== null && !_config.pages?.[_selectedPageIndex]) {
@@ -413,12 +511,24 @@ function _renderGlobalVariables() {
   const scope = _config.global || {};
   container.innerHTML = _renderVariableGroups(scope, 'global', true);
   _attachVariableActions(container, 'global');
+  container.querySelectorAll('[data-explorer-group]').forEach(button => {
+    button.onclick = () => {
+      const key = button.dataset.explorerGroup;
+      _toggleExplorerBranch(key);
+      const sidebar = document.querySelector('.sidebar-body');
+      const scrollTop = sidebar?.scrollTop || 0;
+      _renderGlobalVariables();
+      container.querySelector(`[data-explorer-group="${key}"]`)?.focus({ preventScroll: true });
+      if (sidebar) sidebar.scrollTop = scrollTop;
+    };
+  });
   const count = document.getElementById('globalVariablesCount');
   if (count) count.textContent = String(Object.keys(scope.state || {}).length + Object.keys(scope.computed || {}).length);
 }
 
 function _showProjectSettings() {
   if (!applyPendingInspectorChanges()) return;
+  _disposeDesignPreview();
   _activeWorkspace = 'project';
   _selection = { kind: 'project' };
   renderSidebar();
@@ -458,6 +568,7 @@ function _showProjectSettings() {
         </section>
       </div>
     </div>`;
+  _updateNarrowViews();
 
   ['globalTitle', 'globalWidth', 'globalHeight'].forEach(id => {
     addTrackedListener(document.getElementById(id), 'input', () => {
@@ -470,6 +581,7 @@ function _showProjectSettings() {
 
 function _showGlobalVariablesWorkspace() {
   if (!applyPendingInspectorChanges()) return;
+  _disposeDesignPreview();
   _activeWorkspace = 'variables';
   if (_selection.kind !== 'variable' || _selection.owner !== 'global') {
     _selection = { kind: 'variables' };
@@ -537,11 +649,13 @@ function _showGlobalVariablesWorkspace() {
     </div>`;
   }
   enhanceForm(document.getElementById('configForm'));
+  _updateNarrowViews();
 }
 
 function _renderPageList() {
   const container = document.getElementById('pagesListSidebar');
   if (!container) return;
+  container.querySelectorAll('.explorer-builder').forEach(builder => _builderDragControllers.get(builder)?.abort());
   const pages = _config?.pages || [];
   if (pages.length === 0) {
     container.innerHTML = '<div class="tree-empty">No pages</div>';
@@ -553,28 +667,40 @@ function _renderPageList() {
     const layoutActive = selected && _activeWorkspace === 'screen-layout' ? 'active' : '';
     const variablesActive = selected && _activeWorkspace === 'screen-variables' ? 'active' : '';
     const hooksActive = selected && _activeWorkspace === 'page-hooks' ? 'active' : '';
+    const collapsed = _collapsedExplorerBranches.has(`page:${page.id}`);
+    const objectsOpen = _expandedObjectPages.has(page.id);
     return `<div class="page-tree-screen ${active}">
       <div class="page-item-sidebar ${active}" data-page-index="${i}">
-      <span class="tree-icon tree-icon-page">▤</span>
-      <span class="page-item-sidebar-name">${_esc(page.label || `Page ${i + 1}`)}</span>
-      <span class="tree-issue-badge" data-page-issues="${i}" hidden>0</span>
+      <button type="button" class="tree-disclosure" data-action="togglePageBranch" data-index="${i}" aria-controls="pageTreeViews${i}" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand' : 'Collapse'} ${_attr(page.label || `Page ${i + 1}`)}" title="${collapsed ? 'Expand' : 'Collapse'} ${_attr(page.label || `Page ${i + 1}`)}"><span aria-hidden="true">${collapsed ? '▸' : '▾'}</span></button>
+      <button type="button" class="page-tree-open" aria-label="Open page ${_attr(page.label || `Page ${i + 1}`)}" ${active ? 'aria-current="page"' : ''}>
+        <span class="tree-icon tree-icon-page">▤</span>
+        <span class="page-item-sidebar-name">${_esc(page.label || `Page ${i + 1}`)}</span>
+        <span class="tree-issue-badge" data-page-issues="${i}" hidden>0</span>
+      </button>
       <div class="page-item-sidebar-actions">
         <button type="button" class="btn-icon" data-action="movePage" data-dir="-1" data-index="${i}" title="Up" ${i === 0 ? 'disabled' : ''}>↑</button>
         <button type="button" class="btn-icon" data-action="movePage" data-dir="1" data-index="${i}" title="Down" ${i === pages.length - 1 ? 'disabled' : ''}>↓</button>
         <button type="button" class="btn-icon btn-danger" data-action="deletePage" data-index="${i}" title="Delete">x</button>
       </div>
       </div>
-      <div class="page-tree-views">
+      <div id="pageTreeViews${i}" class="page-tree-views" ${collapsed ? 'hidden' : ''}>
         <button type="button" class="page-tree-view ${variablesActive}" data-page-index="${i}" data-workspace="variables">
           <span class="tree-view-icon">V</span><span>Variables</span>
           <span class="tree-issue-badge" data-page-variable-issues="${i}" hidden>0</span>
           <span class="tree-count">${Object.keys(page.state || {}).length + Object.keys(page.computed || {}).length}</span>
         </button>
-        <button type="button" class="page-tree-view ${layoutActive}" data-page-index="${i}" data-workspace="layout">
-          <span class="tree-view-icon">▦</span><span>Interface</span>
-          <span class="tree-issue-badge" data-page-layout-issues="${i}" hidden>0</span>
-          <span class="tree-count">${(page.layout || []).length}</span>
-        </button>
+        <div class="project-tree-disclosure-row">
+          <button type="button" class="tree-disclosure" data-action="toggleObjects" data-index="${i}" aria-controls="pageObjects${i}" aria-expanded="${objectsOpen}" aria-label="${objectsOpen ? 'Collapse' : 'Expand'} objects in ${_attr(page.label || `Page ${i + 1}`)}" title="${objectsOpen ? 'Collapse' : 'Expand'} objects in ${_attr(page.label || `Page ${i + 1}`)}">${_icon(objectsOpen ? ChevronDown : ChevronRight, 14)}</button>
+          <button type="button" class="page-tree-view ${layoutActive}" data-page-index="${i}" data-workspace="layout">
+            <span class="tree-view-icon">▦</span><span>Interface</span>
+            <span class="tree-issue-badge" data-page-layout-issues="${i}" hidden>0</span>
+            <span class="tree-count">${(page.layout || []).length}</span>
+          </button>
+        </div>
+        <div id="pageObjects${i}" ${objectsOpen ? '' : 'hidden'}><div class="explorer-layout-header"><span>Objects</span>
+          <button type="button" class="tree-disclosure" data-action="collapseAll" data-index="${i}" title="Collapse all objects" aria-label="Collapse all objects">${_icon(ChevronRight, 14)}</button>
+          <button type="button" class="tree-disclosure" data-action="expandAll" data-index="${i}" title="Expand all objects" aria-label="Expand all objects">${_icon(ChevronDown, 14)}</button></div>
+          <div ${selected ? 'id="pageBuilder"' : ''} data-builder-page="${i}" class="page-builder explorer-builder ${layoutActive ? '' : 'is-inactive'}" role="tree" aria-label="${_attr(page.label || `Page ${i + 1}`)} interface hierarchy"></div></div>
         <button type="button" class="page-tree-view ${hooksActive}" data-page-index="${i}" data-workspace="hooks">
           <span class="tree-view-icon">E</span><span>Events</span>
           <span class="tree-issue-badge" data-page-hook-issues="${i}" hidden>0</span>
@@ -605,19 +731,42 @@ function _renderPageList() {
     addTrackedListener(btn, 'click', e => {
       e.stopPropagation();
       const idx = parseInt(btn.dataset.index);
+      if (btn.dataset.action === 'togglePageBranch') {
+        _toggleExplorerBranch(`page:${pages[idx].id}`);
+        const sidebar = document.querySelector('.sidebar-body');
+        const scrollTop = sidebar?.scrollTop || 0;
+        _renderPageList();
+        container.querySelector(`[data-action="togglePageBranch"][data-index="${idx}"]`)?.focus({ preventScroll: true });
+        if (sidebar) sidebar.scrollTop = scrollTop;
+      }
+      if (btn.dataset.action === 'toggleObjects') {
+        if (_expandedObjectPages.has(pages[idx].id)) _expandedObjectPages.delete(pages[idx].id);
+        else _expandedObjectPages.add(pages[idx].id);
+        const sidebar = document.querySelector('.sidebar-body');
+        const scrollTop = sidebar?.scrollTop || 0;
+        _renderPageList();
+        container.querySelector(`[data-action="toggleObjects"][data-index="${idx}"]`)?.focus({ preventScroll: true });
+        if (sidebar) sidebar.scrollTop = scrollTop;
+      }
+      if (btn.dataset.action === 'collapseAll') _setAllBuilderCollapsed(idx, true);
+      if (btn.dataset.action === 'expandAll') _setAllBuilderCollapsed(idx, false);
       if (btn.dataset.action === 'deletePage') _deletePage(idx);
       if (btn.dataset.action === 'movePage') _movePage(idx, parseInt(btn.dataset.dir));
     });
   });
+  pages.forEach((page, pageIndex) => { if (_expandedObjectPages.has(page.id)) _renderBuilder(pageIndex); });
 }
 
 function _selectPage(index) {
-  if (!applyPendingInspectorChanges()) return;
+  if (!applyPendingInspectorChanges()) return false;
   _activeWorkspace = 'screen-layout';
   _selectedPageIndex = index;
+  if (_config.pages?.[index]?.id) _expandedObjectPages.add(_config.pages[index].id);
   _selection = { kind: 'page' };
   renderSidebar();
   renderPagePanel(index);
+  _setNarrowView('workspace');
+  return true;
 }
 
 function _selectPageVariables(index) {
@@ -627,6 +776,7 @@ function _selectPageVariables(index) {
   _selection = { kind: 'page-variables' };
   renderSidebar();
   renderPageVariablesPanel(index);
+  _setNarrowView('workspace');
 }
 
 function _selectPageHooks(index) {
@@ -636,6 +786,7 @@ function _selectPageHooks(index) {
   _selection = { kind: 'page-hooks' };
   renderSidebar();
   renderPageHooksPanel(index);
+  _setNarrowView('workspace');
 }
 
 export function renderPagePanel(pageIndex) {
@@ -649,7 +800,7 @@ export function renderPagePanel(pageIndex) {
   _activeWorkspace = 'screen-layout';
 
   container.innerHTML = `
-    <div class="builder-shell">
+    <div class="builder-shell design-shell">
       <section class="builder-main">
         <div class="page-panel-header builder-header">
           <div class="input-group page-field">
@@ -660,31 +811,38 @@ export function renderPagePanel(pageIndex) {
             <label>Page ID <small>Pages.${_esc(page.id || '')}</small></label>
             <input type="text" id="pageIdInput" value="${_attr(page.id || '')}" placeholder="page_id" />
           </div>
+          <button type="button" class="btn-small design-preview-button" data-action="expandPreview" title="Open runtime preview">${_icon(Play)}<span>Preview</span></button>
         </div>
 
         <div class="page-section builder-layout-section">
-          <div class="page-section-header">
-            <span class="section-title">Interface hierarchy</span>
-            <div class="builder-add-row">
-              <button type="button" class="btn-small btn-quiet" data-action="collapseAll">Collapse all</button>
-              <button type="button" class="btn-small btn-quiet" data-action="expandAll">Expand all</button>
-              <select id="addRootType">${_elementTypeOptions()}</select>
-              <button type="button" class="btn-small" data-action="addRootElement">+ Add</button>
+          <div class="design-palette" role="toolbar" aria-label="Insert components">
+            ${DESIGN_TOOLS.map(group => `<div class="design-palette-group"><span class="design-palette-label">${group.label}</span>
+              <div class="design-palette-items">${group.items.map(item => `<button type="button" class="design-tool" draggable="true" data-insert-type="${item.type}" title="Insert ${item.label}">${_icon(item.icon)}<span>${item.label}</span></button>`).join('')}</div></div>`).join('')}
+          </div>
+          <div class="design-selection-bar">
+            <nav id="builderBreadcrumb" class="builder-breadcrumb" aria-label="Selected element path"></nav>
+            <div class="design-actions" role="toolbar" aria-label="Selected component actions">
+              <button type="button" class="design-icon-button" data-design-action="parent" title="Select parent" aria-label="Select parent">${_icon(CornerUpLeft)}</button>
+              <button type="button" class="design-icon-button" data-design-action="up" title="Move earlier" aria-label="Move earlier">${_icon(ArrowUp)}</button>
+              <button type="button" class="design-icon-button" data-design-action="down" title="Move later" aria-label="Move later">${_icon(ArrowDown)}</button>
+              <button type="button" class="design-icon-button" data-design-action="duplicate" title="Duplicate" aria-label="Duplicate">${_icon(Copy)}</button>
+              <button type="button" class="design-icon-button danger" data-design-action="delete" title="Delete" aria-label="Delete">${_icon(Trash2)}</button>
             </div>
           </div>
-          <div id="pageBuilder" class="page-builder"></div>
+          <div id="pagePreview" class="page-preview design-surface" aria-label="Page design surface"></div>
+          <div class="design-status"><span id="designSelectionStatus">Page</span><span>${Number(_config.global?.width) || 600} × ${Number(_config.global?.height) || 600}</span>
+            <div class="design-zoom" role="group" aria-label="Canvas zoom">
+              <button type="button" class="design-icon-button" data-design-zoom="out" title="Zoom out" aria-label="Zoom out">${_icon(ZoomOut, 14)}</button>
+              <output id="designZoomValue" aria-label="Zoom level">100%</output>
+              <button type="button" class="design-icon-button" data-design-zoom="in" title="Zoom in" aria-label="Zoom in">${_icon(ZoomIn, 14)}</button>
+              <button type="button" class="design-icon-button" data-design-zoom="fit" title="Fit to width" aria-label="Fit to width">${_icon(Maximize2, 14)}</button>
+            </div>
+          </div>
         </div>
       </section>
       <div class="panel-resize-handle inspector-resize-handle" data-inspector-resize role="separator" aria-label="Resize inspector"></div>
       <aside class="inspector-column">
         <div id="propertyPanel" class="property-panel"></div>
-        <div class="page-section preview-panel">
-          <div class="page-section-header">
-            <span class="section-title">Preview <small>${Number(_config.global?.width) || 600} × ${Number(_config.global?.height) || 600}</small></span>
-            <button type="button" class="btn-small btn-quiet" data-action="expandPreview">Expand</button>
-          </div>
-          <div id="pagePreview" class="page-preview"></div>
-        </div>
       </aside>
     </div>`;
 
@@ -694,12 +852,16 @@ export function renderPagePanel(pageIndex) {
     _renderPageList();
     _notify();
   });
-  addTrackedListener(document.getElementById('pageIdInput'), 'change', async e => {
+  addTrackedListener(document.getElementById('pageIdInput'), 'change', e => {
     const previousId = page.id;
     const nextId = _uniquePageId(normalizePageId(e.target.value, page.id || `page_${pageIndex + 1}`), page);
     if (previousId !== nextId) {
       _renamePageIdReferences(previousId, nextId);
-      await renameRuntimeStatePageScope(previousId, nextId).catch(() => false);
+      if (_collapsedExplorerBranches.has(`page:${previousId}`)) _collapsedExplorerBranches.add(`page:${nextId}`);
+      if (_expandedObjectPages.has(previousId)) _expandedObjectPages.add(nextId);
+      const original = Object.keys(_pageIdRenames).find(id => _pageIdRenames[id] === previousId);
+      if (original) _pageIdRenames[original] = nextId;
+      else if (_savedPageIds.has(previousId)) _pageIdRenames[previousId] = nextId;
     }
     page.id = nextId;
     e.target.value = page.id;
@@ -707,13 +869,27 @@ export function renderPagePanel(pageIndex) {
     renderPagePanel(pageIndex);
   });
 
-  container.querySelector('[data-action="collapseAll"]').onclick = () => _setAllBuilderCollapsed(pageIndex, true);
-  container.querySelector('[data-action="expandAll"]').onclick = () => _setAllBuilderCollapsed(pageIndex, false);
   container.querySelector('[data-action="expandPreview"]').onclick = () => _openPreviewOverlay(pageIndex);
-  container.querySelector('[data-action="addRootElement"]').onclick = () => {
-    const type = document.getElementById('addRootType').value;
-    _addElement(pageIndex, null, type);
-  };
+  container.querySelectorAll('[data-insert-type]').forEach(button => {
+    button.onclick = () => _insertDesignElement(pageIndex, button.dataset.insertType);
+    button.ondragstart = event => {
+      _designDrag = { type: button.dataset.insertType };
+      event.dataTransfer.effectAllowed = 'copy';
+      event.dataTransfer.setData('text/plain', button.dataset.insertType);
+    };
+    button.ondragend = () => { _designDrag = null; };
+  });
+  container.querySelectorAll('[data-design-action]').forEach(button => {
+    button.onclick = () => _runDesignAction(pageIndex, button.dataset.designAction);
+  });
+  container.querySelectorAll('[data-design-zoom]').forEach(button => {
+    button.onclick = () => {
+      const current = Number(document.querySelector('#pagePreview .preview-fit-stage')?.style.getPropertyValue('--preview-scale')) || 1;
+      _designZoom = button.dataset.designZoom === 'fit' ? null
+        : Math.max(0.25, Math.min(2, Math.round((current + (button.dataset.designZoom === 'in' ? 0.1 : -0.1)) * 100) / 100));
+      _renderPreview(pageIndex);
+    };
+  });
 
   _renderPreview(pageIndex);
   _renderBuilder(pageIndex);
@@ -725,6 +901,7 @@ function renderPageVariablesPanel(pageIndex) {
   const container = document.getElementById('pageEditorContainer');
   const page = _config.pages?.[pageIndex];
   if (!container || !page) return;
+  _disposeDesignPreview();
 
   _activeWorkspace = 'screen-variables';
   const stateCount = Object.keys(page.state || {}).length;
@@ -790,6 +967,7 @@ function renderPageHooksPanel(pageIndex) {
   const container = document.getElementById('pageEditorContainer');
   const page = _config.pages?.[pageIndex];
   if (!container || !page) return;
+  _disposeDesignPreview();
 
   _activeWorkspace = 'page-hooks';
   if (!Array.isArray(page.hooks)) page.hooks = [];
@@ -877,21 +1055,25 @@ function _renderGlobalVariableList(scope, type) {
 function _renderVariableGroups(scope, owner, compact = false) {
   const stateHtml = _renderGlobalVariableList(scope, 'state');
   const computedHtml = _renderGlobalVariableList(scope, 'computed');
+  const stateCollapsed = _collapsedExplorerBranches.has('global:state');
+  const computedCollapsed = _collapsedExplorerBranches.has('global:computed');
   return `
     <div class="variable-group ${compact ? 'compact' : ''}">
       <div class="variable-bucket">
         <div class="variable-bucket-header">
+          <button type="button" class="tree-disclosure" data-explorer-group="global:state" aria-controls="explorerGlobalState" aria-expanded="${!stateCollapsed}" aria-label="${stateCollapsed ? 'Expand' : 'Collapse'} global state" title="${stateCollapsed ? 'Expand' : 'Collapse'} global state"><span aria-hidden="true">${stateCollapsed ? '▸' : '▾'}</span></button>
           <span class="variable-kind">${owner === 'global' ? 'Global' : 'Page'} State ${_infoTip('State values are saved data that can be changed by inputs, counters, toggles, dropdowns, or commands.')}</span>
           <button type="button" class="btn-icon btn-add" data-action="addVar" data-kind="state" data-owner="${owner}" title="Add state">+</button>
         </div>
-        ${stateHtml}
+        <div id="explorerGlobalState" ${stateCollapsed ? 'hidden' : ''}>${stateHtml}</div>
       </div>
       <div class="variable-bucket">
         <div class="variable-bucket-header">
+          <button type="button" class="tree-disclosure" data-explorer-group="global:computed" aria-controls="explorerGlobalComputed" aria-expanded="${!computedCollapsed}" aria-label="${computedCollapsed ? 'Expand' : 'Collapse'} global computed" title="${computedCollapsed ? 'Expand' : 'Collapse'} global computed"><span aria-hidden="true">${computedCollapsed ? '▸' : '▾'}</span></button>
           <span class="variable-kind">${owner === 'global' ? 'Global' : 'Page'} Computed ${_infoTip('Computed values are formulas derived from State or other values. They are recalculated and should not be edited directly at runtime.')}</span>
           <button type="button" class="btn-icon btn-add" data-action="addVar" data-kind="computed" data-owner="${owner}" title="Add computed">+</button>
         </div>
-        ${computedHtml}
+        <div id="explorerGlobalComputed" ${computedCollapsed ? 'hidden' : ''}>${computedHtml}</div>
       </div>
     </div>`;
 }
@@ -942,18 +1124,104 @@ function _attachVariableActions(container, fallbackOwner) {
 }
 
 function _renderBuilder(pageIndex) {
-  const builder = document.getElementById('pageBuilder');
+  const builder = document.querySelector(`[data-builder-page="${pageIndex}"]`);
   if (!builder) return;
   const scrollTop = builder.scrollTop;
   const scrollLeft = builder.scrollLeft;
+  const sidebar = document.querySelector('.sidebar-body');
+  const sidebarScroll = sidebar?.scrollTop || 0;
   const layout = _config.pages[pageIndex].layout || [];
   builder.innerHTML = layout.length
     ? _renderBlockList(layout, [], pageIndex)
     : '<div class="builder-empty">No elements yet. Add a block above.</div>';
   _attachBuilderActions(builder, pageIndex);
-  _attachBuilderDragDrop(builder, pageIndex);
+  if (pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout') {
+    _attachBuilderDragDrop(builder, pageIndex);
+    _renderBuilderBreadcrumb(pageIndex);
+    _updateDesignControls(pageIndex);
+  }
   builder.scrollTop = scrollTop;
   builder.scrollLeft = scrollLeft;
+  if (sidebar) sidebar.scrollTop = sidebarScroll;
+}
+
+function _renderBuilderBreadcrumb(pageIndex) {
+  const breadcrumb = document.getElementById('builderBreadcrumb');
+  if (!breadcrumb) return;
+  const path = _selection.kind === 'element' ? _selection.path : [];
+  const layout = _config.pages[pageIndex]?.layout || [];
+  const parts = path.map((_, index) => {
+    const partPath = path.slice(0, index + 1);
+    const item = _getNodeAt(layout, partPath);
+    return item ? `<button type="button" data-breadcrumb-path="${partPath.join('.')}">${_esc(_blockLabel(item))}</button>` : '';
+  });
+  breadcrumb.hidden = false;
+  breadcrumb.innerHTML = `<button type="button" data-breadcrumb-root>${_esc(_config.pages[pageIndex]?.label || 'Page')}</button>${parts.length ? '<span aria-hidden="true">/</span>' : ''}${parts.join('<span aria-hidden="true">/</span>')}${path.length ? '<button type="button" class="btn-small" data-locate-element>Locate</button>' : ''}`;
+  breadcrumb.querySelector('[data-breadcrumb-root]').onclick = () => { _selection = { kind: 'page' }; _refreshLayoutEditor(pageIndex); };
+  breadcrumb.querySelectorAll('[data-breadcrumb-path]').forEach(button => {
+    button.onclick = () => _focusElementPath(pageIndex, button.dataset.breadcrumbPath.split('.').map(Number));
+  });
+  const locate = breadcrumb.querySelector('[data-locate-element]');
+  if (locate) locate.onclick = () => _focusElementPath(pageIndex, path);
+}
+
+function _designInsertionTarget(pageIndex) {
+  const layout = _config.pages[pageIndex].layout;
+  const path = _selection.kind === 'element' ? _selection.path : null;
+  const item = path ? _getNodeAt(layout, path) : null;
+  if (item && _isContainer(item)) return { parentPath: path, index: (_getChildren(item) || []).length };
+  return path && item ? { parentPath: path.slice(0, -1), index: path[path.length - 1] + 1 }
+    : { parentPath: [], index: layout.length };
+}
+
+function _updateDesignControls(pageIndex) {
+  const layout = _config.pages[pageIndex]?.layout;
+  if (!layout) return;
+  const path = _selection.kind === 'element' ? _selection.path : null;
+  const item = path ? _getNodeAt(layout, path) : null;
+  const target = _designInsertionTarget(pageIndex);
+  const parent = target.parentPath.length ? _getNodeAt(layout, target.parentPath) : null;
+  document.querySelectorAll('[data-insert-type]').forEach(button => {
+    button.disabled = !_canPlaceInParent({ type: button.dataset.insertType }, parent);
+  });
+  const siblings = path ? _getChildArray(layout, path) : null;
+  document.querySelectorAll('[data-design-action]').forEach(button => {
+    const action = button.dataset.designAction;
+    button.disabled = !item || (action === 'up' && path[path.length - 1] === 0)
+      || (action === 'down' && path[path.length - 1] === siblings.length - 1);
+  });
+  const status = document.getElementById('designSelectionStatus');
+  if (status) status.textContent = item ? `${item.type} · ${_blockLabel(item)}` : 'Page';
+}
+
+function _insertDesignElement(pageIndex, type) {
+  const target = _designInsertionTarget(pageIndex);
+  _placeDesignElement(pageIndex, type, target.parentPath, target.index);
+}
+
+function _placeDesignElement(pageIndex, type, parentPath, index) {
+  const layout = _config.pages[pageIndex]?.layout;
+  const parent = parentPath.length ? _getNodeAt(layout, parentPath) : null;
+  if (!layout || (parentPath.length && !_isContainer(parent)) || !_canPlaceInParent({ type }, parent)) return;
+  const items = parent ? _ensureChildren(parent) : layout;
+  const position = Math.max(0, Math.min(index, items.length));
+  items.splice(position, 0, _defaultElement(type, parent));
+  if (parent) _collapsedBuilderPaths.delete(_builderCollapseKey(pageIndex, parentPath));
+  _selection = { kind: 'element', path: [...parentPath, position] };
+  _notify();
+  _refreshLayoutEditor(pageIndex);
+}
+
+function _runDesignAction(pageIndex, action) {
+  if (_selection.kind !== 'element') return;
+  const path = _selection.path;
+  if (action === 'parent') {
+    _selection = path.length > 1 ? { kind: 'element', path: path.slice(0, -1) } : { kind: 'page' };
+    _refreshLayoutEditor(pageIndex);
+  } else if (action === 'up') _moveElement(pageIndex, path, -1);
+  else if (action === 'down') _moveElement(pageIndex, path, 1);
+  else if (action === 'duplicate') _duplicateElement(pageIndex, path);
+  else if (action === 'delete') _deleteElement(pageIndex, path);
 }
 
 function _renderBlockList(items, parentPath, pageIndex) {
@@ -972,16 +1240,20 @@ function _renderDropZone(parentPath, index) {
 function _renderPreview(pageIndex) {
   const preview = document.getElementById('pagePreview');
   if (!preview) return;
+  const scrollTop = preview.scrollTop;
+  const scrollLeft = preview.scrollLeft;
   const layout = _config.pages[pageIndex].layout || [];
   const previewWidth = Math.max(240, Number(_config.global?.width) || 600);
   const previewHeight = Math.max(240, Number(_config.global?.height) || 600);
   preview.style.setProperty('--preview-width', `${previewWidth}px`);
   preview.style.setProperty('--preview-height', `${previewHeight}px`);
-  preview.innerHTML = layout.length
-    ? `<div class="preview-fit-stage"><div class="live-preview-surface">${layout.map((item, idx) => _renderPreviewNode(item, [idx], pageIndex)).join('')}</div></div>`
-    : '<div class="preview-empty">No layout yet</div>';
-  if (layout.length) _fitPreviewToFrame(preview, previewWidth, previewHeight);
+  preview.innerHTML = `<div class="preview-fit-stage"><div class="live-preview-surface">${layout.length
+    ? layout.map((item, idx) => _renderPreviewNode(item, [idx], pageIndex)).join('')
+    : '<div class="design-empty-page">Empty page</div>'}</div></div>`;
+  _fitPreviewToFrame(preview, previewWidth, previewHeight);
   _attachPreviewActions(preview, pageIndex);
+  preview.scrollTop = scrollTop;
+  preview.scrollLeft = scrollLeft;
 }
 
 function _fitPreviewToFrame(preview, previewWidth, previewHeight) {
@@ -990,15 +1262,20 @@ function _fitPreviewToFrame(preview, previewWidth, previewHeight) {
   if (!stage || !surface) return;
 
   const fit = () => {
-    const availableWidth = Math.max(1, preview.clientWidth - 4);
-    const scale = Math.min(1, availableWidth / previewWidth);
+    if (preview.clientWidth <= 32) return;
+    const availableWidth = Math.max(1, preview.clientWidth - 32);
+    const scale = _designZoom ?? Math.min(1, availableWidth / previewWidth);
     surface.style.width = `${previewWidth}px`;
     surface.style.minHeight = `${previewHeight}px`;
     surface.style.transform = `scale(${scale})`;
+    stage.style.width = `${Math.ceil(previewWidth * scale)}px`;
     stage.style.height = `${Math.ceil(Math.max(previewHeight, surface.scrollHeight) * scale)}px`;
     stage.style.setProperty('--preview-scale', String(scale));
+    const zoom = document.getElementById('designZoomValue');
+    if (zoom) zoom.textContent = `${Math.round(scale * 100)}%`;
   };
 
+  fit();
   window.requestAnimationFrame(fit);
   _previewResizeObserver?.disconnect();
   if (typeof ResizeObserver !== 'undefined') {
@@ -1007,12 +1284,19 @@ function _fitPreviewToFrame(preview, previewWidth, previewHeight) {
   }
 }
 
+function _disposeDesignPreview() {
+  _previewResizeObserver?.disconnect();
+  _previewResizeObserver = null;
+}
+
 function _renderPreviewNode(item, path, pageIndex) {
   const type = (item.type || 'unknown').toLowerCase();
   const pathStr = path.join('.');
-  const selected = _selection.kind === 'element' && _samePath(_selection.path, path) ? 'selected' : '';
+  const selected = pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout'
+    && _selection.kind === 'element' && _samePath(_selection.path, path) ? 'selected' : '';
   const children = _getChildren(item) || [];
   const colorVars = [];
+  if (['stack', 'matrix'].includes(type) && Number(item.flex) > 0) colorVars.push(`flex:${Number(item.flex)} 1 0`);
   if (item.color) {
     colorVars.push(`--component-color:${_attr(item.color)}`);
     colorVars.push(`--component-contrast:${_contrastColor(item.color)}`);
@@ -1020,12 +1304,13 @@ function _renderPreviewNode(item, path, pageIndex) {
   if (item.borderColor) colorVars.push(`--component-border:${_attr(item.borderColor)}`);
   const colorStyle = colorVars.length ? ` style="${colorVars.join(';')}"` : '';
   const colorClasses = `${item.color ? 'has-custom-color' : ''} ${item.borderColor ? 'has-custom-border' : ''}`;
-  const shell = content => `<div class="live-component live-${_attr(type)} ${selected} ${colorClasses}" data-preview-path="${pathStr}" title="${_attr(`${type}: ${_blockLabel(item)}`)}"${colorStyle}>${content}</div>`;
+  const shell = content => `<div class="live-component live-kind-${_attr(type)} ${selected} ${colorClasses}" data-preview-path="${pathStr}" draggable="true" role="button" tabindex="0" aria-label="${_attr(`${type}: ${_blockLabel(item)}`)}" title="${_attr(`${type}: ${_blockLabel(item)}`)}"${colorStyle}>${content}</div>`;
 
   if (CONTAINER_TYPES.has(type)) {
-    const columns = Math.min(12, Math.max(1, Number(item.columns) || 4));
+    const rawColumns = Number(item.columns);
+    const columns = Number.isFinite(rawColumns) && rawColumns >= 1 ? Math.floor(rawColumns) : 4;
     const style = type === 'matrix' ? ` style="--preview-columns:${columns}"` : '';
-    return shell(`<div class="live-container live-container-${type}"${style}>${children.length
+    return shell(`<div class="live-container live-container-${type}"${style}><span class="design-container-label">${_esc(type)}${type === 'matrix' ? ` · ${columns}` : ''}</span>${children.length
       ? children.map((child, index) => _renderPreviewNode(child, [...path, index], pageIndex)).join('')
       : '<span class="live-empty">Empty</span>'}</div>`);
   }
@@ -1035,8 +1320,13 @@ function _renderPreviewNode(item, path, pageIndex) {
     case 'title': return shell(`<h3>${_esc(item.text || 'Title')}</h3>`);
     case 'text': return shell(`<div class="live-markdown">${parseMd(item.text || 'Text', { preserveExpressions: true })}</div>`);
     case 'divider': return shell('<hr />');
-    case 'button': return shell(`<button type="button" tabindex="-1">${_esc(item.label || 'Button')}</button>`);
-    case 'matrixbutton': return shell(`<button type="button" class="live-matrix-button" tabindex="-1">${_esc(item.icon || item.label || '•')}</button>`);
+    case 'button': return shell(`<button type="button" tabindex="-1" data-variant="${_attr(item.variant || 'default')}">${_esc(item.label || 'Button')}</button>`);
+    case 'matrixbutton': {
+      const icon = item.icon ? (item.icon.startsWith('http') || item.icon.includes('.')
+        ? `<img class="design-matrix-icon" src="${_attr(item.icon)}" alt="">`
+        : `<span class="design-matrix-icon">${_esc(item.icon)}</span>`) : '';
+      return shell(`<button type="button" class="live-matrix-button" tabindex="-1" data-variant="${_attr(item.variant || 'default')}">${icon}<span class="design-matrix-label">${_esc(item.label || '')}</span></button>`);
+    }
     case 'value': return shell(`<label>${_esc(item.label || item.var || 'Value')}</label><output>${_esc(value)}</output>`);
     case 'input': return shell(`<label>${_esc(item.label || item.var || 'Input')}</label><input tabindex="-1" value="${_attr(value)}" placeholder="${_attr(item.placeholder || '')}" readonly />`);
     case 'counter': return shell(`<label>${_esc(item.label || item.var || 'Counter')}</label><div class="live-counter"><button tabindex="-1">−</button><strong>${_esc(value)}</strong><button tabindex="-1">+</button></div>`);
@@ -1066,13 +1356,78 @@ function _contrastColor(value) {
 }
 
 function _attachPreviewActions(preview, pageIndex) {
+  preview.onclick = event => {
+    if (event.target.closest?.('[data-preview-path]')) return;
+    _selection = { kind: 'page' };
+    _refreshLayoutEditor(pageIndex);
+  };
   preview.querySelectorAll('[data-preview-path]').forEach(item => {
     addTrackedListener(item, 'click', e => {
       e.preventDefault();
       e.stopPropagation();
-      _focusElementPath(pageIndex, item.dataset.previewPath.split('.').map(Number));
+      _selectElement(item.dataset.previewPath.split('.').map(Number));
+    });
+    addTrackedListener(item, 'keydown', event => {
+      if (event.target !== item || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const path = item.dataset.previewPath;
+      _selectElement(path.split('.').map(Number));
+      preview.querySelector(`[data-preview-path="${path}"]`)?.focus({ preventScroll: true });
     });
   });
+  preview.ondragstart = event => {
+    const item = event.target.closest('[data-preview-path]');
+    if (!item || !preview.contains(item)) return;
+    _designDrag = { pageIndex, path: _pathFromDataset(item.dataset.previewPath) };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', item.dataset.previewPath);
+    event.stopPropagation();
+  };
+  preview.ondragend = () => { _designDrag = null; preview.querySelectorAll('.design-drop-target').forEach(item => item.classList.remove('design-drop-target')); };
+  preview.ondragover = event => {
+    const target = _designDropTarget(preview, pageIndex, event);
+    preview.querySelectorAll('.design-drop-target').forEach(item => item.classList.remove('design-drop-target'));
+    if (!target) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = _designDrag.type ? 'copy' : 'move';
+    target.element?.classList.add('design-drop-target');
+  };
+  preview.ondrop = event => {
+    const target = _designDropTarget(preview, pageIndex, event);
+    preview.querySelectorAll('.design-drop-target').forEach(item => item.classList.remove('design-drop-target'));
+    if (!target) return;
+    event.preventDefault();
+    if (_designDrag.type) _placeDesignElement(pageIndex, _designDrag.type, target.parentPath, target.index);
+    else _moveElementToPosition(pageIndex, _designDrag.path, target.parentPath, target.index);
+    _designDrag = null;
+  };
+}
+
+function _designDropTarget(preview, pageIndex, event) {
+  if (!_designDrag || (_designDrag.path && _designDrag.pageIndex !== pageIndex)) return null;
+  const layout = _config.pages[pageIndex]?.layout;
+  if (!layout) return null;
+  const element = event.target.closest?.('[data-preview-path]');
+  const path = element && preview.contains(element) ? _pathFromDataset(element.dataset.previewPath) : null;
+  const item = path ? _getNodeAt(layout, path) : null;
+  let parentPath = [];
+  let index = layout.length;
+  if (item && _isContainer(item)) {
+    parentPath = path;
+    index = (_getChildren(item) || []).length;
+  } else if (item) {
+    parentPath = path.slice(0, -1);
+    const parent = parentPath.length ? _getNodeAt(layout, parentPath) : null;
+    const rect = element.getBoundingClientRect();
+    const horizontal = ['row', 'matrix'].includes(String(parent?.type || '').toLowerCase());
+    const after = horizontal ? event.clientX >= rect.left + rect.width / 2 : event.clientY >= rect.top + rect.height / 2;
+    index = path[path.length - 1] + (after ? 1 : 0);
+  }
+  const parent = parentPath.length ? _getNodeAt(layout, parentPath) : null;
+  const valid = _designDrag.type ? _canPlaceInParent({ type: _designDrag.type }, parent)
+    : _canDropAt(pageIndex, _designDrag.path, parentPath, index);
+  return valid ? { element, parentPath, index } : null;
 }
 
 function _previewVariableValue(name, pageIndex) {
@@ -1098,70 +1453,57 @@ function _openPreviewOverlay(pageIndex) {
   overlay.innerHTML = `<div class="preview-overlay-window" role="dialog" aria-modal="true" aria-label="Page preview">
     <header><div><span class="workspace-kicker">Live preview</span><strong>${_esc(page.label || 'Page')}</strong></div><button type="button" class="close-modal" aria-label="Close preview">×</button></header>
     <div class="preview-overlay-canvas" style="--preview-width:${Number(_config.global?.width) || 600}px;--preview-height:${Number(_config.global?.height) || 600}px">
-      <div class="live-preview-surface">${(page.layout || []).map((item, index) => _renderPreviewNode(item, [index], pageIndex)).join('') || '<div class="preview-empty">No layout yet</div>'}</div>
+          <iframe title="Runtime preview" class="runtime-preview" sandbox="allow-scripts allow-same-origin" src="/studioPreview.html"></iframe>
     </div>
   </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
   overlay.querySelector('.close-modal').onclick = close;
   overlay.onclick = event => { if (event.target === overlay) close(); };
-  _attachPreviewActions(overlay, pageIndex);
+  const frame = overlay.querySelector('.runtime-preview');
+  frame.addEventListener('load', () => frame.contentWindow.postMessage({
+    type: 'macrohero.preview', config: deepClone(_config), pageIndex,
+    theme: {
+      light: document.documentElement.classList.contains('mh-light'),
+      accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+      accentHover: getComputedStyle(document.documentElement).getPropertyValue('--accent-dim').trim(),
+    },
+  }, window.location.origin), { once: true });
   overlay.querySelector('.close-modal').focus();
 }
 
 function _renderBlock(item, path, pageIndex) {
   const type = item.type || 'unknown';
   const pathStr = path.join('.');
-  const selected = _selection.kind === 'element' && _samePath(_selection.path, path) ? 'selected' : '';
+  const selected = pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout'
+    && _selection.kind === 'element' && _samePath(_selection.path, path) ? 'selected' : '';
   const children = _getChildren(item);
   const label = _blockLabel(item);
-  const meta = _blockMeta(item);
   const canHaveChildren = _isContainer(item);
   const isCollapsed = canHaveChildren && _isBuilderCollapsed(pageIndex, path);
-  const parentCount = _getChildArray(_config.pages[pageIndex].layout, path)?.length || 0;
-  const index = path[path.length - 1];
   const blockIssues = _latestProjectIssues.filter(issue => (
     issue.pageIndex === pageIndex && _samePath(issue.path, path)
   ));
+  const tool = DESIGN_TOOLS.flatMap(group => group.items).find(entry => entry.type.toLowerCase() === type.toLowerCase());
 
-  return `<article class="builder-block depth-${Math.min(path.length, 4)} ${selected} ${isCollapsed ? 'collapsed' : ''} ${blockIssues.length ? 'has-issues' : ''}" data-path="${pathStr}" data-action="selectElement" tabindex="-1">
+  return `<article class="builder-block depth-${Math.min(path.length, 4)} ${selected} ${isCollapsed ? 'collapsed' : ''} ${blockIssues.length ? 'has-issues' : ''}" data-path="${pathStr}" data-action="selectElement" role="treeitem" aria-level="${path.length}" aria-selected="${Boolean(selected)}" ${canHaveChildren ? `aria-expanded="${!isCollapsed}"` : ''} tabindex="0">
     <div class="builder-block-head">
-      <span class="builder-drag-handle" title="Drag to move" aria-label="Drag to move">&#8942;&#8942;</span>
-      ${canHaveChildren ? `<button type="button" class="builder-toggle ${isCollapsed ? '' : 'open'}" data-action="toggleCollapse" data-path="${pathStr}" title="${isCollapsed ? 'Expand' : 'Collapse'}">▶</button>` : '<span class="builder-toggle-spacer"></span>'}
-      <span class="builder-type badge-${_typeColor(type)}">${_esc(type)}</span>
-      <div class="builder-block-title">
-        <strong>${_esc(label)}</strong>
-        ${meta ? `<small>${_esc(meta)}</small>` : ''}
-      </div>
+      <span class="builder-drag-handle" title="Drag to move" aria-label="Drag to move">${_icon(GripVertical, 14)}</span>
+      ${canHaveChildren ? `<button type="button" class="builder-toggle" data-action="toggleCollapse" data-path="${pathStr}" title="${isCollapsed ? 'Expand' : 'Collapse'} ${_attr(label)}" aria-label="${isCollapsed ? 'Expand' : 'Collapse'} ${_attr(label)}">${_icon(isCollapsed ? ChevronRight : ChevronDown, 14)}</button>` : '<span class="builder-toggle-spacer"></span>'}
+      <span class="explorer-object-icon" title="${_attr(type)}">${_icon(tool?.icon || Square, 14)}</span>
+      <div class="builder-block-title"><strong title="${_attr(label)}">${_esc(label)}</strong></div>
       <span class="tree-issue-badge element-issue-badge" data-element-issue-page="${pageIndex}" data-element-issue-path="${pathStr}" title="${_attr(blockIssues.map(issue => issue.message).join('\n'))}" ${blockIssues.length ? '' : 'hidden'}>${blockIssues.length}</span>
-      <div class="builder-actions">
-        <button type="button" class="btn-icon" data-action="moveElement" data-path="${pathStr}" data-dir="-1" ${index === 0 ? 'disabled' : ''}>↑</button>
-        <button type="button" class="btn-icon" data-action="moveElement" data-path="${pathStr}" data-dir="1" ${index >= parentCount - 1 ? 'disabled' : ''}>↓</button>
-        <button type="button" class="btn-icon" data-action="duplicateElement" data-path="${pathStr}" title="Duplicate">dup</button>
-        <button type="button" class="btn-icon btn-danger" data-action="deleteElement" data-path="${pathStr}">x</button>
-      </div>
     </div>
-    ${canHaveChildren && isCollapsed ? _renderCollapsedChildrenSummary(children || []) : ''}
     ${canHaveChildren && !isCollapsed ? _renderChildrenZone(item, path, pageIndex, children || []) : ''}
   </article>`;
-}
-
-function _renderCollapsedChildrenSummary(children) {
-  return `<div class="builder-collapsed-note">${children.length} hidden item${children.length === 1 ? '' : 's'}</div>`;
 }
 
 function _renderChildrenZone(item, path, pageIndex, children) {
   const pathStr = path.join('.');
   const isMatrix = (item.type || '').toLowerCase() === 'matrix';
-  const options = isMatrix ? '<option value="matrixButton">Matrix Button</option>' : _elementTypeOptions(['matrixButton']);
   return `<div class="builder-children ${isMatrix ? 'matrix-children' : ''}">
-    <div class="builder-child-toolbar">
-      <span>${children.length}</span>
-      <select data-role="childType" data-path="${pathStr}">${options}</select>
-      <button type="button" class="btn-small" data-action="addChildElement" data-path="${pathStr}">+ Add inside</button>
-    </div>
-    <div class="builder-child-list" data-drop-parent="${pathStr}">
-      ${children.length ? _renderBlockList(children, path, pageIndex) : `${_renderDropZone(path, 0)}<div class="builder-empty small">Empty container</div>`}
+    <div class="builder-child-list" role="group" data-drop-parent="${pathStr}">
+      ${children.length ? _renderBlockList(children, path, pageIndex) : _renderDropZone(path, 0)}
     </div>
     <div class="builder-outdent-zone" data-drop-outside="${pathStr}" aria-hidden="true"><span>Move outside container</span></div>
   </div>`;
@@ -1175,10 +1517,6 @@ function _attachBuilderActions(container, pageIndex) {
         e.stopPropagation();
         return;
       }
-      if (e.target.closest('select[data-role="childType"]')) {
-        e.stopPropagation();
-        return;
-      }
       const actionEl = e.target.closest('[data-action]');
       if (!actionEl) return;
       const action = actionEl.dataset.action;
@@ -1186,14 +1524,40 @@ function _attachBuilderActions(container, pageIndex) {
       e.stopPropagation();
 
       const path = actionEl.dataset.path ? actionEl.dataset.path.split('.').map(Number) : null;
-      if (action === 'selectElement') _selectElement(path);
+      if (action === 'selectElement') {
+        if ((pageIndex !== _selectedPageIndex || _activeWorkspace !== 'screen-layout') && !_selectPage(pageIndex)) return;
+        _selectElement(path);
+      }
       if (action === 'toggleCollapse') _toggleBuilderCollapse(pageIndex, path);
-      if (action === 'moveElement') _moveElement(pageIndex, path, parseInt(actionEl.dataset.dir));
-      if (action === 'duplicateElement') _duplicateElement(pageIndex, path);
-      if (action === 'deleteElement') _deleteElement(pageIndex, path);
-      if (action === 'addChildElement') {
-        const select = container.querySelector(`select[data-role="childType"][data-path="${actionEl.dataset.path}"]`);
-        _addElement(pageIndex, path, select?.value || 'button');
+    });
+  });
+  container.querySelectorAll('.builder-block[role="treeitem"]').forEach(item => {
+    item.addEventListener('keydown', event => {
+      if (event.target !== item) return;
+      const path = _pathFromDataset(item.dataset.path);
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        if ((pageIndex !== _selectedPageIndex || _activeWorkspace !== 'screen-layout') && !_selectPage(pageIndex)) return;
+        _selectElement(path);
+        document.querySelector(`[data-builder-page="${pageIndex}"] .builder-block[data-path="${path.join('.')}"]`)?.focus({ preventScroll: true });
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        const nodes = [...container.querySelectorAll('.builder-block[role="treeitem"]')].filter(node => node.getClientRects().length);
+        const next = nodes[nodes.indexOf(item) + (event.key === 'ArrowUp' ? -1 : 1)];
+        if (next) { event.preventDefault(); event.stopPropagation(); next.focus(); }
+      } else if (event.key === 'Delete' && pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout') {
+        event.preventDefault();
+        event.stopPropagation();
+        _selection = { kind: 'element', path };
+        _runDesignAction(pageIndex, 'delete');
+      } else if (['ArrowLeft', 'ArrowRight'].includes(event.key) && _isContainer(_getNodeAt(_config.pages[pageIndex].layout, path))) {
+        const collapsed = _isBuilderCollapsed(pageIndex, path);
+        if ((event.key === 'ArrowRight' && collapsed) || (event.key === 'ArrowLeft' && !collapsed)) {
+          event.preventDefault();
+          event.stopPropagation();
+          _toggleBuilderCollapse(pageIndex, path);
+          container.querySelector(`.builder-block[data-path="${path.join('.')}"]`)?.focus({ preventScroll: true });
+        }
       }
     });
   });
@@ -1211,6 +1575,9 @@ function _attachBuilderDragDrop(container, pageIndex) {
     container.querySelectorAll('.dragging, .drop-active, .drop-disabled, .drop-inside').forEach(node => {
       node.classList.remove('dragging', 'drop-active', 'drop-disabled', 'drop-inside');
     });
+    const preview = document.getElementById('pagePreview');
+    preview?.classList.remove('design-drop-target');
+    preview?.querySelectorAll('.design-drop-target').forEach(node => node.classList.remove('design-drop-target'));
     _dropTarget = null;
   };
 
@@ -1228,6 +1595,7 @@ function _attachBuilderDragDrop(container, pageIndex) {
   const startPointerDrag = session => {
     session.started = true;
     _draggedElement = { pageIndex, path: [...session.path] };
+    _designDrag = { pageIndex, path: [...session.path] };
     session.block.classList.add('dragging');
     container.classList.add('is-dragging');
     document.documentElement.classList.add('builder-pointer-dragging');
@@ -1236,6 +1604,18 @@ function _attachBuilderDragDrop(container, pageIndex) {
 
   const updatePointerTarget = event => {
     const hitTarget = document.elementFromPoint(event.clientX, event.clientY);
+    const preview = document.getElementById('pagePreview');
+    preview?.classList.remove('design-drop-target');
+    preview?.querySelectorAll('.design-drop-target').forEach(node => node.classList.remove('design-drop-target'));
+    if (preview && hitTarget && preview.contains(hitTarget)) {
+      const target = _designDropTarget(preview, pageIndex, { target: hitTarget, clientX: event.clientX, clientY: event.clientY });
+      _clearActiveDropIndicator(container);
+      if (!target) { _dropTarget = null; return; }
+      const indicator = target.element || preview;
+      indicator.classList.add('design-drop-target');
+      _dropTarget = { ...target, indicator, surface: true };
+      return;
+    }
     const spec = _resolveDropSpec(event, container, pageIndex, hitTarget);
     if (!spec || !_canDropAt(pageIndex, _draggedElement.path, spec.parentPath, spec.index)) {
       if (_dropTarget && _pointNearIndicator(event, _dropTarget.indicator)) return;
@@ -1255,7 +1635,10 @@ function _attachBuilderDragDrop(container, pageIndex) {
     let spec = null;
     if (commit && session.started && event) {
       const hitTarget = document.elementFromPoint(event.clientX, event.clientY);
-      const resolvedSpec = _resolveDropSpec(event, container, pageIndex, hitTarget);
+      const preview = document.getElementById('pagePreview');
+      const resolvedSpec = preview && hitTarget && preview.contains(hitTarget)
+        ? _designDropTarget(preview, pageIndex, { target: hitTarget, clientX: event.clientX, clientY: event.clientY })
+        : _resolveDropSpec(event, container, pageIndex, hitTarget);
       const resolvedIsValid = resolvedSpec
         && _canDropAt(pageIndex, session.path, resolvedSpec.parentPath, resolvedSpec.index);
       spec = resolvedIsValid
@@ -1265,6 +1648,7 @@ function _attachBuilderDragDrop(container, pageIndex) {
 
     pointerSession = null;
     _draggedElement = null;
+    _designDrag = null;
     document.documentElement.classList.remove('builder-pointer-dragging');
     if (session.started) _suppressBuilderClickUntil = Date.now() + 250;
     clearIndicators();
@@ -1540,6 +1924,10 @@ function _setInspectorDirty(dirty) {
 }
 
 export function applyPendingInspectorChanges() {
+  if (_selection.kind === 'element') {
+    const invalid = [...document.querySelectorAll('#propertyPanel input[data-prop]')].find(input => !input.validity.valid);
+    if (invalid) return setFieldError(invalid, invalid.validationMessage || 'Enter a valid value.');
+  }
   if (!_inspectorDirty) return true;
   if (_selection.kind === 'variable') return Boolean(_saveVariableFromInspector());
   if (_selection.kind === 'hook') return Boolean(_saveHookFromInspector());
@@ -1550,6 +1938,7 @@ export function applyPendingInspectorChanges() {
 function _renderPropertyPanel() {
   const panel = document.getElementById('propertyPanel');
   if (!panel) return;
+  _updateNarrowViews();
   panel.oninput = () => {
     if (['variable', 'hook'].includes(_selection.kind)) _setInspectorDirty(true);
   };
@@ -1748,10 +2137,17 @@ function _attachVariableInspector() {
   });
   document.querySelectorAll('#propertyPanel [data-variable-reference]').forEach(button => {
     button.onclick = () => {
+      if (!applyPendingInspectorChanges()) return;
       const pageIndex = Number(button.dataset.pageIndex);
-      const path = button.dataset.path.split('.').map(Number);
-      _selectPage(pageIndex);
-      _focusElementPath(pageIndex, path);
+      if (button.dataset.variableReference === 'component') {
+        _selectPage(pageIndex);
+        _focusElementPath(pageIndex, button.dataset.path.split('.').map(Number));
+      } else if (button.dataset.variableReference === 'hook') {
+        _selectHook(pageIndex, Number(button.dataset.hookIndex));
+      } else {
+        const owner = button.dataset.owner === 'global' ? 'global' : pageIndex;
+        _selectVariable(owner, 'computed', button.dataset.name);
+      }
     };
   });
 }
@@ -1786,6 +2182,9 @@ function _attachElementInspector() {
 
   document.querySelectorAll('#propertyPanel [data-prop]').forEach(input => {
     addTrackedListener(input, input.tagName === 'SELECT' || input.type === 'checkbox' ? 'change' : 'input', () => {
+      if (input.type === 'number' && !input.validity.valid) { _setInspectorDirty(true); return; }
+      clearFieldError(input);
+      if (_inspectorDirty) _setInspectorDirty(false);
       _writeElementProp(element, input);
       _syncAfterElementEdit();
     });
@@ -1874,11 +2273,11 @@ function _elementFields(type, e) {
     case 'divider':
       return `${_colorInput('Color', 'color', e.color)}${_textInput('Height', 'height', e.height)}${_textInput('Margin', 'margin', e.margin)}${_selectInput('Style', 'style', e.style, [['', 'Default'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']])}`;
     case 'row':
-      return '<p class="property-help">Row keeps its children on one horizontal line. Add children from the block card.</p>';
+      return `<div class="property-summary"><div><strong>${(e.children || []).length}</strong><span>items</span></div></div>`;
     case 'stack':
-      return `${_checkboxInput('Border', 'border', e.border)}${_colorInput('Color', 'color', e.color)}<p class="property-help">Stack lays children vertically.</p>`;
+      return `${_numberInput('Width weight', 'flex', e.flex ?? '', 'min="0.1" step="0.1"')}${_checkboxInput('Border', 'border', e.border)}${_colorInput('Color', 'color', e.color)}`;
     case 'matrix':
-      return `${_numberInput('Columns', 'columns', e.columns ?? 4)}${_selectInput('Button shape', 'buttonShape', e.buttonShape || 'square', [['square', 'Square'], ['rectangle', 'Rectangle']])}${_checkboxInput('Border', 'border', e.border)}${_colorInput('Color', 'color', e.color)}`;
+      return `${_numberInput('Columns', 'columns', e.columns ?? 4, 'min="1" step="1"')}${_numberInput('Width weight', 'flex', e.flex ?? '', 'min="0.1" step="0.1"')}${_selectInput('Button shape', 'buttonShape', e.buttonShape || 'square', [['square', 'Square'], ['rectangle', 'Rectangle']])}${_checkboxInput('Border', 'border', e.border)}${_colorInput('Color', 'color', e.color)}`;
     case 'matrixbutton':
       return `${_textInput('Label', 'label', e.label)}${_selectInput('Appearance', 'variant', e.variant || 'default', [['default', 'Normal'], ['primary', 'Primary'], ['danger', 'Destructive']])}${_textInput('Icon', 'icon', e.icon)}${_colorInput('Color', 'color', e.color)}${_colorInput('Border color', 'borderColor', e.borderColor)}${_commandInput('onclick', 'onclick', e.onclick)}${_commandInput('onrightclick', 'onrightclick', e.onrightclick)}`;
     default:
@@ -1890,8 +2289,8 @@ function _textInput(label, prop, value = '') {
   return `<div class="input-group"><label>${_esc(label)}</label><input type="text" data-prop="${prop}" value="${_attr(value || '')}" /></div>`;
 }
 
-function _numberInput(label, prop, value = '') {
-  return `<div class="input-group"><label>${_esc(label)}</label><input type="number" data-prop="${prop}" value="${_attr(value ?? '')}" /></div>`;
+function _numberInput(label, prop, value = '', attributes = '') {
+  return `<div class="input-group"><label>${_esc(label)}</label><input type="number" data-prop="${prop}" value="${_attr(value ?? '')}" ${attributes || 'step="any"'} /></div>`;
 }
 
 function _textareaInput(label, prop, value = '', options = {}) {
@@ -1952,7 +2351,7 @@ function _bindingSelect(label, value, mode) {
       ${group.names.map(name => {
         const selected = !selectedUsed && name === value;
         if (selected) selectedUsed = true;
-        return `<option value="${_attr(name)}" ${selected ? 'selected' : ''}>${_esc(name)} · ${_esc(group.shortLabel)}</option>`;
+        return `<option value="${_attr(name)}" ${selected ? 'selected' : ''}>${_esc(name)}</option>`;
       }).join('')}
     </optgroup>`;
   }).join('');
@@ -1988,13 +2387,27 @@ function _selectElement(path) {
   _renderPreview(_selectedPageIndex);
   _renderBuilder(_selectedPageIndex);
   _renderPropertyPanel();
+  _setNarrowView('properties');
 }
 
 function _focusElementPath(pageIndex, path) {
+  for (const [key, buttonId] of [['application', 'toggleApplication'], ['pages', 'togglePages']]) {
+    if (_collapsedExplorerBranches.has(key)) document.getElementById(buttonId)?.click();
+  }
+  const page = _config.pages?.[pageIndex];
+  if (page?.id) {
+    _collapsedExplorerBranches.delete(`page:${page.id}`);
+    _expandedObjectPages.add(page.id);
+  }
+  for (let index = 1; index < path.length; index += 1) {
+    _collapsedBuilderPaths.delete(_builderCollapseKey(pageIndex, path.slice(0, index)));
+  }
   _selection = { kind: 'element', path };
+  renderSidebar();
   _renderPreview(pageIndex);
   _renderBuilder(pageIndex);
   _renderPropertyPanel();
+  _setNarrowView(window.matchMedia('(max-width: 640px)').matches ? 'explorer' : 'workspace');
 
   window.requestAnimationFrame(() => {
     const pathStr = path.join('.');
@@ -2006,16 +2419,28 @@ function _focusElementPath(pageIndex, path) {
 }
 
 function _selectVariable(owner, varKind, name) {
+  const sameWorkspace = owner === 'global' ? _activeWorkspace === 'variables'
+    : _activeWorkspace === 'screen-variables' && _selectedPageIndex === Number(owner);
+  const workspace = document.querySelector('.variables-workspace-content');
+  const editor = document.querySelector('.editor-main');
+  const workspaceScroll = sameWorkspace ? workspace?.scrollTop : null;
+  const editorScroll = sameWorkspace ? editor?.scrollTop : null;
   if (!applyPendingInspectorChanges()) return;
   _selection = { kind: 'variable', owner, varKind, name };
   if (owner === 'global') {
     _showGlobalVariablesWorkspace();
-    return;
+  } else {
+    _selectedPageIndex = Number(owner);
+    _activeWorkspace = 'screen-variables';
+    renderSidebar();
+    renderPageVariablesPanel(_selectedPageIndex);
   }
-  _selectedPageIndex = Number(owner);
-  _activeWorkspace = 'screen-variables';
-  renderSidebar();
-  renderPageVariablesPanel(_selectedPageIndex);
+  _setNarrowView('properties');
+  if (workspaceScroll != null) {
+    const nextWorkspace = document.querySelector('.variables-workspace-content');
+    if (nextWorkspace) nextWorkspace.scrollTop = workspaceScroll;
+  }
+  if (editorScroll != null && editor) editor.scrollTop = editorScroll;
 }
 
 function _selectHook(pageIndex, hookIndex) {
@@ -2025,6 +2450,7 @@ function _selectHook(pageIndex, hookIndex) {
   _selection = { kind: 'hook', pageIndex, hookIndex };
   renderSidebar();
   renderPageHooksPanel(pageIndex);
+  _setNarrowView('properties');
 }
 
 function _deleteHook(pageIndex, hookIndex) {
@@ -2095,9 +2521,9 @@ function _saveVariableFromInspector() {
 
 function _deleteVariable(owner, kind, name) {
   if (!name) return;
-  const usageCount = _variableUsages(owner, name).length;
-  const warning = usageCount
-    ? `Delete ${kind} variable "${name}"? It still has ${usageCount} reference${usageCount === 1 ? '' : 's'}.`
+  const usages = _variableUsages(owner, name);
+  const warning = usages.length
+    ? `Delete ${kind} variable "${name}"? It still has ${usages.length} reference${usages.length === 1 ? '' : 's'}:\n${usages.slice(0, 8).map(usage => `- ${usage.label} (${usage.detail})`).join('\n')}${usages.length > 8 ? '\n- ...' : ''}`
     : `Delete ${kind} variable "${name}"?`;
   if (!confirm(warning)) return;
   const scope = _getScope(owner);
@@ -2113,16 +2539,6 @@ function _refreshLayoutEditor(pageIndex) {
   _renderPreview(pageIndex);
   _renderBuilder(pageIndex);
   _renderPropertyPanel();
-}
-
-function _addElement(pageIndex, parentPath, type) {
-  const parent = parentPath ? _getNodeAt(_config.pages[pageIndex].layout, parentPath) : null;
-  const element = _defaultElement(type, parent);
-  const target = parent ? _ensureChildren(parent) : _config.pages[pageIndex].layout;
-  target.push(element);
-  _selection = { kind: 'element', path: parentPath ? [...parentPath, target.length - 1] : [target.length - 1] };
-  _notify();
-  _refreshLayoutEditor(pageIndex);
 }
 
 function _defaultElement(type, parent = null) {
@@ -2328,46 +2744,8 @@ function _blockLabel(item) {
   return item.label || item.text || item.var || item.icon || type || 'Element';
 }
 
-function _blockMeta(item) {
-  const type = (item.type || '').toLowerCase();
-  if (READ_BIND_TYPES.has(type)) return item.var ? `reads ${item.var}` : 'no variable selected';
-  if (MUTABLE_BIND_TYPES.has(type)) return item.var ? `binds ${item.var}` : 'no state binding';
-  if (type === 'button') return `${(item.onclick || []).length} click command(s)`;
-  return '';
-}
-
-function _previewShortLabel(item) {
-  const type = (item.type || '').toLowerCase();
-  if (type === 'matrixbutton' && item.icon) return String(item.icon).slice(0, 2);
-  const labels = {
-    button: 'B',
-    value: 'V',
-    input: 'I',
-    counter: 'C',
-    checkbox: 'Ch',
-    toggle: 'Tg',
-    dropdown: 'Dd',
-    title: 'T',
-    text: 'Tx',
-    divider: '-',
-    row: 'Row',
-    stack: 'St',
-    matrix: 'Mx',
-    matrixbutton: 'Mb',
-  };
-  return labels[type] || '?';
-}
-
 function _breadcrumb(path) {
   return `Page > ${path.map(i => `Block ${i + 1}`).join(' > ')}`;
-}
-
-function _elementTypeOptions(exclude = []) {
-  const types = ['button', 'value', 'input', 'counter', 'checkbox', 'toggle', 'dropdown', 'title', 'text', 'divider', 'row', 'stack', 'matrix', 'matrixButton'];
-  return types
-    .filter(type => !exclude.includes(type))
-    .map(type => `<option value="${type}">${type}</option>`)
-    .join('');
 }
 
 function _assignOptionalNumber(target, prop, inputId) {
@@ -2406,30 +2784,44 @@ function _variableUsages(owner, name) {
   const ownerIndex = owner === 'global' ? null : Number(owner);
   const ownerPageId = ownerIndex === null ? null : _config.pages?.[ownerIndex]?.id;
   const pages = (_config.pages || []).map((page, pageIndex) => ({ page, pageIndex }));
-  const referenced = (source, pageIndex) => {
-    if (owner === 'global') return _containsPath(source, `Global.${name}`);
-    return (pageIndex === ownerIndex && _containsPath(source, `Page.${name}`))
-      || _containsPath(source, `Pages.${ownerPageId}.${name}`);
+  const referenced = (source, pageIndex, display = false) => {
+    if (!source) return false;
+    const pageKey = _config.pages?.[pageIndex]?.id || '';
+    const dependencies = display ? displayDependencies(source, pageKey) : scriptDependencies(source, pageKey);
+    if (!dependencies) {
+      return owner === 'global' ? _containsPath(source, `Global.${name}`)
+        : (pageIndex === ownerIndex && _containsPath(source, `Page.${name}`)) || _containsPath(source, `Pages.${ownerPageId}.${name}`);
+    }
+    const prefix = owner === 'global' ? 'Global' : ownerPageId;
+    if (dependencies.has(`${prefix}.${name}`) || dependencies.has(`${prefix}.*`)
+      || (owner !== 'global' && dependencies.has('Pages.*'))) return true;
+    const page = _config.pages?.[pageIndex];
+    const local = Object.hasOwn(page?.state || {}, name) || Object.hasOwn(page?.computed || {}, name);
+    if (owner === 'global' ? local : pageIndex !== ownerIndex) return false;
+    const scripts = display ? splitDisplayText(source).map(part => part.expression).filter(Boolean) : [source];
+    return scripts.some(script => scriptReferencesIdentifier(script, name));
   };
 
   pages.forEach(({ page, pageIndex }) => {
     if (!page) return;
     _walkLayout(page.layout, (item, path) => {
       const fields = [];
-      if ((owner === 'global' || pageIndex === ownerIndex) && item.var === name) fields.push('binding');
+      const local = Object.hasOwn(page.state || {}, name) || Object.hasOwn(page.computed || {}, name);
+      if ((owner === 'global' ? !local : pageIndex === ownerIndex) && item.var === name) fields.push('binding');
+      if ((owner === 'global' ? !local : pageIndex === ownerIndex) && item.optionsVar === name) fields.push('options');
       ['onclick', 'onrightclick', 'onupdate'].forEach(prop => {
         const source = Array.isArray(item[prop]) ? item[prop].join('\n') : String(item[prop] || '');
         if (referenced(source, pageIndex)) fields.push(prop);
       });
       ['label', 'text', 'content', 'tooltip', 'placeholder'].forEach(prop => {
-        if (referenced(item[prop], pageIndex)) fields.push(prop);
+        if (referenced(item[prop], pageIndex, true)) fields.push(prop);
       });
       if (fields.length) {
         usages.push({ kind: 'component', pageIndex, path, label: _blockLabel(item), detail: fields.join(', ') });
       }
     });
     Object.entries(page.computed || {}).forEach(([computedName, entry]) => {
-      if (computedName === name) return;
+      if (pageIndex === ownerIndex && computedName === name) return;
       const expression = typeof entry === 'string' ? entry : entry?.eval || '';
       if (referenced(expression, pageIndex)) {
         usages.push({ kind: 'expression', pageIndex, label: computedName, detail: 'computed expression' });
@@ -2453,12 +2845,12 @@ function _variableUsages(owner, name) {
     Object.entries(_config.global?.computed || {}).forEach(([computedName, entry]) => {
       if (computedName === name) return;
       const expression = typeof entry === 'string' ? entry : entry?.eval || '';
-      if (_containsPath(expression, `Global.${name}`)) usages.push({ kind: 'expression', label: computedName, detail: 'global computed expression' });
+      if (referenced(expression, null)) usages.push({ kind: 'expression', owner: 'global', label: computedName, detail: 'global computed expression' });
     });
   } else if (ownerPageId) {
     Object.entries(_config.global?.computed || {}).forEach(([computedName, entry]) => {
       const expression = typeof entry === 'string' ? entry : entry?.eval || '';
-      if (_containsPath(expression, `Pages.${ownerPageId}.${name}`)) usages.push({ kind: 'expression', label: computedName, detail: 'global computed expression' });
+      if (referenced(expression, null)) usages.push({ kind: 'expression', owner: 'global', label: computedName, detail: 'global computed expression' });
     });
   }
   return usages;
@@ -2468,12 +2860,12 @@ function _renderVariableReferences(owner, name) {
   const usages = _variableUsages(owner, name);
   return `<section class="variable-references">
     <div class="variable-references-head"><strong>References</strong><span>${usages.length}</span></div>
-    ${usages.length ? usages.map(usage => usage.kind === 'component'
-      ? `<button type="button" class="variable-reference" data-variable-reference data-page-index="${usage.pageIndex}" data-path="${usage.path.join('.')}">
-          <span>${_esc(usage.label)}</span><small>${_esc((_config.pages?.[usage.pageIndex]?.label || 'Page') + ' · ' + usage.detail)}</small>
-        </button>`
-      : `<div class="variable-reference static"><span>${_esc(usage.label)}</span><small>${_esc(usage.detail)}</small></div>`).join('')
-      : '<div class="tree-empty">No references. This variable can be removed safely.</div>'}
+    ${usages.length ? usages.map(usage => `<button type="button" class="variable-reference" data-variable-reference="${usage.kind}"
+        data-page-index="${usage.pageIndex ?? ''}" data-owner="${usage.owner || ''}" data-name="${_attr(usage.label)}"
+        data-path="${usage.path?.join('.') || ''}" data-hook-index="${usage.hookIndex ?? ''}">
+        <span>${_esc(usage.label)}</span><small>${_esc((usage.pageIndex != null ? (_config.pages?.[usage.pageIndex]?.label || 'Page') + ' · ' : '') + usage.detail)}</small>
+      </button>`).join('')
+      : '<div class="tree-empty">No references found.</div>'}
   </section>`;
 }
 
@@ -2529,27 +2921,6 @@ function _renameVariableReferences(owner, previousName, nextName) {
 
 function _escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function _typeColor(type) {
-  const t = (type || '').toLowerCase();
-  const map = {
-    button: 'purple',
-    value: 'blue',
-    input: 'green',
-    counter: 'orange',
-    checkbox: 'cyan',
-    toggle: 'cyan',
-    dropdown: 'teal',
-    title: 'pink',
-    text: 'gray',
-    divider: 'gray',
-    row: 'indigo',
-    stack: 'indigo',
-    matrix: 'amber',
-    matrixbutton: 'amber',
-  };
-  return map[t] || 'gray';
 }
 
 function _uniquePageId(base, currentPage = null) {
@@ -2936,12 +3307,12 @@ function _toggleBuilderCollapse(pageIndex, path) {
   if (willCollapse) _collapsedBuilderPaths.add(key);
   else _collapsedBuilderPaths.delete(key);
 
-  if (willCollapse && _selection.kind === 'element' && _isDescendantPath(_selection.path, path)) {
+  if (willCollapse && pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout' && _selection.kind === 'element' && _isDescendantPath(_selection.path, path)) {
     _selection = { kind: 'element', path };
   }
 
   _renderBuilder(pageIndex);
-  _renderPropertyPanel();
+  if (pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout') _renderPropertyPanel();
 }
 
 function _setAllBuilderCollapsed(pageIndex, collapsed) {
@@ -2951,7 +3322,7 @@ function _setAllBuilderCollapsed(pageIndex, collapsed) {
 
   if (collapsed) {
     paths.forEach(path => _collapsedBuilderPaths.add(_builderCollapseKey(pageIndex, path)));
-    if (_selection.kind === 'element') {
+    if (pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout' && _selection.kind === 'element') {
       const selectedContainer = paths.find(path => _samePath(path, _selection.path));
       const selectedParent = paths
         .filter(path => _isDescendantPath(_selection.path, path))
@@ -2965,7 +3336,7 @@ function _setAllBuilderCollapsed(pageIndex, collapsed) {
   }
 
   _renderBuilder(pageIndex);
-  _renderPropertyPanel();
+  if (pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout') _renderPropertyPanel();
 }
 
 function _infoTip(text) {

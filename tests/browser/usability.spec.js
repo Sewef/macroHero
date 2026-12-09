@@ -21,6 +21,19 @@ async function studio(page) {
   await expect(page.locator('#projectSettingsNav')).toBeVisible();
 }
 
+test('settings opens the Studio in an Owlbear fullscreen modal', async ({ page }) => {
+  await page.goto('/tests/browser/fixture.html');
+  await page.waitForFunction(() => window.harness);
+  const options = await page.evaluate(async () => {
+    const sdk = (await import('/tests/browser/sdk.js')).default;
+    let opened;
+    sdk.modal.open = async value => { opened = value; };
+    await (await import('/src/config.js')).openConfigModal();
+    return opened;
+  });
+  expect(options).toEqual({ id: 'macrohero.config', url: '/configModal.html', fullScreen: true });
+});
+
 test('scrollbars follow the theme in the workspace and Studio', async ({ page }) => {
   const raw = structuredClone(project);
   raw.pages[0].layout = Array.from({ length: 40 }, (_, index) => ({ type: 'text', text: `Line ${index}` }));
@@ -356,6 +369,457 @@ test('studio validates drafts inline and top-level Save commits the pending fiel
   const saved = await page.evaluate(async () => (await import('/src/persistence.js')).readProject('test-room'));
   expect(saved.global.state.renamed).toEqual({ default: 1, min: 5.5, max: 10.5 });
   expect(saved.global.state.count).toBeUndefined();
+});
+
+test('selecting variables preserves explorer and workspace scroll positions', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.global.state = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`value${index}`, index]));
+  await page.setViewportSize({ width: 1240, height: 600 });
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#globalVariablesNav')).toBeVisible();
+  await page.locator('#globalVariablesNav').click();
+  const workspace = page.locator('.variables-workspace-content');
+  const workspaceItem = workspace.locator('[data-action="selectVar"][data-name="value30"]').first();
+  await workspaceItem.scrollIntoViewIfNeeded();
+  const workspaceOffset = await workspace.evaluate(element => element.scrollTop);
+  expect(workspaceOffset).toBeGreaterThan(0);
+  await workspaceItem.click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('value30');
+  await expect.poll(() => page.locator('.variables-workspace-content').evaluate(element => element.scrollTop)).toBe(workspaceOffset);
+
+  const sidebar = page.locator('.sidebar-body');
+  const sidebarItem = page.locator('#globalVariablesList [data-action="selectVar"][data-name="value45"]').first();
+  await sidebarItem.scrollIntoViewIfNeeded();
+  const sidebarOffset = await sidebar.evaluate(element => element.scrollTop);
+  expect(sidebarOffset).toBeGreaterThan(0);
+  await sidebarItem.click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('value45');
+  await expect.poll(() => sidebar.evaluate(element => element.scrollTop)).toBe(sidebarOffset);
+});
+
+test('explorer branches collapse independently and retain their state across navigation', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.global.computed = { double: 'Global.count * 2' };
+  raw.pages.push({ id: 'second', label: 'Second', state: {}, computed: {}, layout: [] });
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#globalVariablesNav')).toBeVisible();
+  const collapseState = page.getByRole('button', { name: 'Collapse global state' });
+  await collapseState.focus();
+  await collapseState.press('Enter');
+  await expect(page.locator('#explorerGlobalState')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Expand global state' })).toBeFocused();
+  await expect(page.locator('#explorerGlobalComputed')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Collapse global variables' }).click();
+  await expect(page.locator('#globalVariablesList')).toBeHidden();
+  await page.getByRole('button', { name: 'Expand global variables' }).click();
+  await expect(page.locator('#explorerGlobalState')).toBeHidden();
+  await page.getByRole('button', { name: 'Collapse application' }).click();
+  await expect(page.locator('#projectTreeContent')).toBeHidden();
+  await page.getByRole('button', { name: 'Expand application' }).click();
+  await expect(page.locator('#explorerGlobalState')).toBeHidden();
+
+  await page.getByRole('button', { name: 'Collapse First' }).click();
+  await expect(page.locator('#pageTreeViews0')).toBeHidden();
+  await expect(page.locator('#pageTreeViews1')).toBeVisible();
+  await page.locator('#globalVariablesNav').click();
+  await expect(page.getByRole('button', { name: 'Expand First' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#explorerGlobalState')).toBeHidden();
+  await page.getByRole('button', { name: 'Collapse pages' }).click();
+  await expect(page.locator('#pagesListSidebar')).toBeHidden();
+  await page.getByRole('button', { name: 'Expand pages' }).click();
+  await page.getByRole('button', { name: 'Expand First' }).click();
+  await expect(page.locator('#pageTreeViews0')).toBeVisible();
+});
+
+test('selecting page variables preserves the editor scroll in a medium window', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].state = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`value${index}`, index]));
+  await page.setViewportSize({ width: 768, height: 600 });
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('.page-tree-view[data-workspace="variables"]')).toBeVisible();
+  await page.locator('.page-tree-view[data-workspace="variables"]').click();
+  const item = page.locator('#pageStateWorkspace [data-action="selectVar"][data-name="value30"]').first();
+  await item.scrollIntoViewIfNeeded();
+  const editor = page.locator('.editor-main');
+  const offset = await editor.evaluate(element => element.scrollTop);
+  expect(offset).toBeGreaterThan(0);
+  await item.click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('value30');
+  await expect.poll(() => editor.evaluate(element => element.scrollTop)).toBe(offset);
+});
+
+test('studio page ID changes move state only when the project is saved', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('macroHero_evaluatedVariables_test-room', JSON.stringify({ first: { count: 42 } }));
+  });
+  await studio(page);
+  const pageId = page.locator('#pageIdInput');
+  await pageId.fill('renamed');
+  await pageId.blur();
+  const state = () => page.evaluate(async () => (await import('/src/persistence.js')).readRuntimeState('test-room'));
+  expect(await state()).toEqual({ first: { count: 42 } });
+  await page.locator('#undoBtn').click();
+  await expect(pageId).toHaveValue('first');
+  await page.locator('#redoBtn').click();
+  await expect(pageId).toHaveValue('renamed');
+  expect(await state()).toEqual({ first: { count: 42 } });
+  await page.locator('#saveBtn').click();
+  await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
+  expect(await state()).toEqual({ renamed: { count: 42 } });
+});
+
+test('cancelling a page rename leaves stored state and project unchanged', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('macroHero_evaluatedVariables_test-room', JSON.stringify({ first: { count: 42 } }));
+  });
+  await studio(page);
+  await page.locator('#pageIdInput').fill('renamed');
+  await page.locator('#pageIdInput').blur();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#cancelBtn').click();
+  await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
+  const saved = await page.evaluate(async () => {
+    const storage = await import('/src/persistence.js');
+    return { project: await storage.readProject('test-room'), state: await storage.readRuntimeState('test-room') };
+  });
+  expect(saved.project.pages[0].id).toBe('first');
+  expect(saved.state).toEqual({ first: { count: 42 } });
+});
+
+test('page renames survive switching through the JSON view', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('macroHero_evaluatedVariables_test-room', JSON.stringify({ first: { count: 42 } }));
+  });
+  await studio(page);
+  await page.locator('#pageIdInput').fill('renamed');
+  await page.locator('#pageIdInput').blur();
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  await expect(page.locator('#jsonEditorHost .cm-content')).toContainText('renamed');
+  await page.locator('#saveBtn').click();
+  await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
+  const state = await page.evaluate(async () => (await import('/src/persistence.js')).readRuntimeState('test-room'));
+  expect(state).toEqual({ renamed: { count: 42 } });
+});
+
+test('expanded studio preview uses runtime components and computed values without running actions', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].computed = { doubled: 'Page.count * 2' };
+  raw.pages[0].state.count = 4;
+  raw.pages[0].layout = [
+    { type: 'value', var: 'doubled', label: 'Double' },
+    { type: 'counter', var: 'count', label: 'Count' },
+  ];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#dirtyIndicator')).toHaveText('All changes saved');
+  await page.locator('[data-action="expandPreview"]').click();
+  const preview = page.frameLocator('iframe[title="Runtime preview"]');
+  await expect(preview.locator('.mh-value-content')).toHaveText('8');
+  await preview.getByRole('button', { name: 'Increase Count' }).click();
+  await expect(preview.getByRole('spinbutton', { name: 'Count' })).toHaveValue('4');
+  expect(await page.evaluate(async () => (await import('/src/persistence.js')).readRuntimeState('test-room'))).toEqual({});
+});
+
+test('studio locates nested selections and exposes their parent path', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [{ type: 'stack', label: 'Outer', children: [
+    { type: 'row', label: 'Inner', children: [{ type: 'button', label: 'Nested action', onclick: ['Page.count += 1;'] }] },
+  ] }];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#dirtyIndicator')).toHaveText('All changes saved');
+  await page.locator('[data-action="collapseAll"]').click();
+  await page.getByRole('button', { name: 'Collapse application' }).click();
+  await page.locator('#projectSearch').fill('Nested action');
+  await page.locator('.project-search-result').getByText('Nested action').click();
+  const selected = page.locator('#pageBuilder .builder-block[data-path="0.0.0"]');
+  await expect(selected).toBeVisible();
+  const path = page.getByRole('navigation', { name: 'Selected element path' });
+  await expect(path.getByRole('button', { name: 'Nested action' })).toBeVisible();
+  await path.getByRole('button', { name: 'Locate' }).click();
+  await expect(selected).toBeFocused();
+  await path.locator('[data-breadcrumb-path="0.0"]').click();
+  await expect(page.locator('#pageBuilder .builder-block[data-path="0.0"]')).toBeFocused();
+});
+
+test('studio edits the page on the design surface with its hierarchy in the explorer', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [
+    { type: 'title', text: 'Operations' },
+    { type: 'row', children: [{ type: 'button', label: 'Action', onclick: [] }, { type: 'button', label: 'Reset', onclick: [] }] },
+    { type: 'stack', children: [{ type: 'value', var: 'count', label: 'Count' }, { type: 'counter', var: 'count', label: 'Count' }] },
+    { type: 'matrix', columns: 4, children: Array.from({ length: 4 }, (_, index) => ({ type: 'matrixButton', label: String(index + 1), icon: index === 0 ? '★' : '', variant: index === 0 ? 'primary' : 'default', onclick: [] })) },
+  ];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  const surface = page.getByLabel('Page design surface');
+  await expect(surface.locator('[data-preview-path="1.0"]')).toBeVisible();
+  await expect(page.locator('.editor-sidebar #pageBuilder .builder-block[data-path="1.0"]')).toBeVisible();
+  await surface.locator('[data-preview-path="1.0"]').click();
+  await expect(page.locator('#propertyPanel input[data-prop="label"]')).toHaveValue('Action');
+  await expect(page.locator('.editor-sidebar #pageBuilder .builder-block[data-path="1.0"]')).toHaveClass(/selected/);
+  await expect(surface.locator('[data-preview-path="3.0"] .design-matrix-icon')).toHaveText('★');
+  await expect(surface.locator('[data-preview-path="3.0"] .design-matrix-label')).toHaveText('1');
+  await expect(surface.locator('[data-preview-path="3.0"] button')).toHaveAttribute('data-variant', 'primary');
+  const counterLabel = await surface.locator('[data-preview-path="2.1"] > label').boundingBox();
+  const counterControl = await surface.locator('[data-preview-path="2.1"] > .live-counter').boundingBox();
+  expect(counterLabel.y + counterLabel.height).toBeLessThanOrEqual(counterControl.y);
+  await page.screenshot({ path: 'test-results/studio-designer-1280.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByRole('group', { name: 'Studio panels' }).getByRole('button', { name: 'Layout' }).click();
+  await expect(page.getByRole('group', { name: 'Studio panels' }).getByRole('button', { name: 'Layout' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(surface).toBeVisible();
+  const zoom = page.getByLabel('Zoom level');
+  await expect.poll(async () => Number((await zoom.textContent()).replace('%', ''))).toBeLessThan(90);
+  const initialZoom = Number((await zoom.textContent()).replace('%', ''));
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  expect(Number((await zoom.textContent()).replace('%', ''))).toBeGreaterThan(initialZoom);
+  await page.getByRole('button', { name: 'Fit to width' }).click();
+  await expect(zoom).toHaveText(`${initialZoom}%`);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.screenshot({ path: 'test-results/studio-designer-390.png' });
+});
+
+test('binding options show variable names without repeating their group', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.global.state = { globalValue: 1 };
+  raw.pages[0].state = { pageValue: 2 };
+  raw.pages[0].computed = { derivedValue: 'Page.pageValue * 2' };
+  raw.pages[0].layout = [
+    { type: 'counter', label: 'Count', var: 'pageValue' },
+    { type: 'value', label: 'Result', var: 'derivedValue' },
+  ];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await page.locator('#pagePreview [data-preview-path="0"]').click();
+  const binding = page.getByLabel('Bind to', { exact: true });
+  await expect(binding).toHaveValue('pageValue');
+  await expect(binding.locator('optgroup[label="Page State"] option')).toHaveText('pageValue');
+  await expect(binding.locator('optgroup[label="Global State"] option')).toHaveText('globalValue');
+  await binding.selectOption('globalValue');
+  await expect(binding).toHaveValue('globalValue');
+  await page.locator('#pagePreview [data-preview-path="1"]').click();
+  const readFrom = page.getByLabel('Read from', { exact: true });
+  await expect(readFrom).toHaveValue('derivedValue');
+  await expect(readFrom.locator('optgroup[label="Page Computed"] option')).toHaveText('derivedValue');
+  await page.locator('#saveBtn').click();
+  await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
+  const saved = await page.evaluate(async () => (await import('/src/persistence.js')).readProject('test-room'));
+  expect(saved.pages[0].layout[0].var).toBe('globalValue');
+});
+
+test('studio composes layouts on the surface and enforces matrix contents', async ({ page }) => {
+  await studio(page);
+  const palette = page.getByRole('toolbar', { name: 'Insert components' });
+  await expect(page.locator('#pagePreview .live-preview-surface')).toContainText('Empty page');
+  await palette.getByRole('button', { name: 'Row', exact: true }).dragTo(page.locator('#pagePreview .design-empty-page'));
+  await palette.getByRole('button', { name: 'Button', exact: true }).dragTo(page.locator('#pagePreview [data-preview-path="0"]'));
+  await page.locator('#propertyPanel input[data-prop="label"]').fill('Start');
+  await expect(page.locator('#pagePreview [data-preview-path="0.0"]')).toContainText('Start');
+  await page.locator('[data-breadcrumb-root]').click();
+  await palette.getByRole('button', { name: 'Matrix', exact: true }).click();
+  await expect(palette.getByRole('button', { name: 'Row', exact: true })).toBeDisabled();
+  await expect(palette.getByRole('button', { name: 'Tile', exact: true })).toBeEnabled();
+  await palette.getByRole('button', { name: 'Tile', exact: true }).click();
+  await expect(page.locator('#pagePreview [data-preview-path="1.0"]')).toBeVisible();
+  await page.locator('[data-breadcrumb-root]').click();
+  await palette.getByRole('button', { name: 'Row', exact: true }).dragTo(page.locator('#pagePreview [data-preview-path="1.0"]'));
+  await expect(page.locator('#pagePreview .live-kind-row')).toHaveCount(1);
+  await palette.getByRole('button', { name: 'Text', exact: true }).click();
+  await page.locator('#pagePreview [data-preview-path="2"]').dragTo(page.locator('#pagePreview [data-preview-path="0"]'));
+  await expect(page.locator('#pagePreview [data-preview-path="0.1"]')).toBeVisible();
+  await expect(page.locator('#pageBuilder .builder-block.selected').first()).toContainText('text');
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+  await expect(page.locator('#pagePreview [data-preview-path="0.2"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.locator('#pagePreview [data-preview-path="0.2"]')).toHaveCount(0);
+  await page.locator('#saveBtn').click();
+  await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
+  const saved = await page.evaluate(async () => (await import('/src/persistence.js')).readProject('test-room'));
+  expect(saved.pages[0].layout.map(item => item.type)).toEqual(['row', 'matrix']);
+  expect(saved.pages[0].layout[0].children.map(item => item.type).sort()).toEqual(['button', 'text']);
+  expect(saved.pages[0].layout[1].children.map(item => item.type)).toEqual(['matrixButton']);
+});
+
+test('undoing a designer insertion clears stale selection and supports redo', async ({ page }) => {
+  await studio(page);
+  const palette = page.getByRole('toolbar', { name: 'Insert components' });
+  await palette.getByRole('button', { name: 'Row', exact: true }).click();
+  await palette.getByRole('button', { name: 'Button', exact: true }).click();
+  await expect(page.locator('#pagePreview [data-preview-path="0.0"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.locator('#pagePreview [data-preview-path="0.0"]')).toHaveCount(0);
+  await expect(page.locator('#propertyPanel')).not.toContainText('Element not found');
+  await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(page.locator('#pagePreview [data-preview-path="0.0"]')).toBeVisible();
+});
+
+test('designer edits relative layout widths and preserves matrix columns', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [{ type: 'row', children: [
+    { type: 'stack', children: [] },
+    { type: 'matrix', columns: 13, children: [] },
+  ] }];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await page.locator('#pagePreview [data-preview-path="0.1"]').click();
+  const width = page.getByRole('spinbutton', { name: 'Width weight' });
+  await width.fill('-1');
+  await page.locator('#saveBtn').click();
+  await expect(width).toHaveAttribute('aria-invalid', 'true');
+  expect(await page.evaluate(() => window.modalClosed)).toBeFalsy();
+  await width.fill('2');
+  await expect(width).not.toHaveAttribute('aria-invalid');
+  await expect.poll(async () => page.locator('#pagePreview [data-preview-path="0"] > .live-container > .live-component').evaluateAll(nodes => nodes[1].getBoundingClientRect().width / nodes[0].getBoundingClientRect().width)).toBeGreaterThan(1.8);
+  await expect(page.locator('#pagePreview [data-preview-path="0.1"] .live-container-matrix')).toHaveCSS('grid-template-columns', /(?:\S+\s+){12}\S+/);
+  await page.locator('#saveBtn').click();
+  await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
+  const saved = await page.evaluate(async () => (await import('/src/persistence.js')).readProject('test-room'));
+  expect(saved.pages[0].layout[0].children[1]).toMatchObject({ type: 'matrix', flex: 2, columns: 13 });
+});
+
+test('objects can be dragged from the explorer into a layout on the surface', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [
+    { type: 'row', children: [{ type: 'button', label: 'Action', onclick: [] }] },
+    { type: 'text', text: 'Status' },
+  ];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  const source = page.locator('#pageBuilder .builder-block[data-path="1"] > .builder-block-head .builder-drag-handle');
+  const target = page.locator('#pagePreview [data-preview-path="0"]');
+  await expect(source).toBeVisible();
+  await expect(target).toBeVisible();
+  await source.scrollIntoViewIfNeeded();
+  await target.scrollIntoViewIfNeeded();
+  const start = await source.boundingBox();
+  const end = await target.boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 8, end.y + 8, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('#pagePreview [data-preview-path="0.1"]')).toContainText('Status');
+  await expect(page.locator('#pagePreview [data-preview-path="1"]')).toHaveCount(0);
+});
+
+test('hierarchy drag can be cancelled or committed within the explorer', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [{ type: 'row', children: [] }, { type: 'text', text: 'Status' }];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  const source = page.locator('#pageBuilder .builder-block[data-path="1"] > .builder-block-head .builder-drag-handle');
+  const target = page.locator('#pageBuilder .builder-block[data-path="0"] > .builder-block-head');
+  const drag = async cancel => {
+    await target.scrollIntoViewIfNeeded();
+    await source.scrollIntoViewIfNeeded();
+    const start = await source.boundingBox();
+    const end = await target.boundingBox();
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 8 });
+    if (cancel) await page.keyboard.press('Escape');
+    await page.mouse.up();
+  };
+  await drag(true);
+  await expect(page.locator('#pagePreview [data-preview-path="1"]')).toBeVisible();
+  await drag(false);
+  await expect(page.locator('#pagePreview [data-preview-path="0.0"]')).toContainText('Status');
+  await expect(page.locator('#pagePreview [data-preview-path="1"]')).toHaveCount(0);
+});
+
+test('Studio opens the local Xalithra layout on the design surface', async ({ page }) => {
+  const response = await page.request.get('/sheets/Xalithra.json');
+  test.skip(!response.ok(), 'Local Xalithra sheet is unavailable');
+  const raw = await response.json();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  const surface = page.getByLabel('Page design surface');
+  await expect(surface.locator('.live-component').first()).toBeVisible();
+  await expect(page.locator('[data-builder-page="0"] .builder-block').first()).toBeVisible();
+  await page.screenshot({ path: 'test-results/studio-xalithra.png' });
+});
+
+test('explorer opens and selects objects from different pages and workspaces', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [{ type: 'button', label: 'First action', onclick: [] }];
+  raw.pages.push({ id: 'second', label: 'Second', state: {}, computed: {}, layout: [{ type: 'button', label: 'Second action', onclick: [] }] });
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('[data-builder-page="0"] .builder-block')).toBeVisible();
+  await page.getByRole('button', { name: 'Expand objects in Second' }).click();
+  const second = page.locator('[data-builder-page="1"] .builder-block[data-path="0"]');
+  await expect(second).toContainText('Second action');
+  await second.click();
+  await expect(page.locator('#pageLabelInput')).toHaveValue('Second');
+  await expect(page.locator('#propertyPanel input[data-prop="label"]')).toHaveValue('Second action');
+  await expect(page.locator('[data-builder-page="0"] .builder-block[data-path="0"]')).not.toHaveClass(/selected/);
+  await page.locator('#globalVariablesNav').click();
+  const first = page.locator('[data-builder-page="0"] .builder-block[data-path="0"]');
+  await first.focus();
+  await first.press('Enter');
+  await expect(page.locator('#pageLabelInput')).toHaveValue('First');
+  await expect(page.locator('#propertyPanel input[data-prop="label"]')).toHaveValue('First action');
+  await page.getByRole('button', { name: 'Open page Second' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#pageLabelInput')).toHaveValue('Second');
+});
+
+test('narrow studio switches panels and follows explorer selections', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), project);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#dirtyIndicator')).toHaveText('All changes saved');
+  const panels = page.getByRole('group', { name: 'Studio panels' });
+  await panels.getByRole('button', { name: 'Explorer' }).click();
+  await expect(page.locator('.editor-sidebar')).toBeVisible();
+  await expect(page.locator('.editor-main')).toBeHidden();
+  await page.locator('#globalVariablesNav').click();
+  await expect(page.locator('.editor-main')).toBeVisible();
+  await expect(panels.getByRole('button', { name: 'Preview' })).toBeDisabled();
+  await page.locator('#globalStateWorkspace [data-action="selectVar"][data-name="count"]').first().click();
+  await expect(panels.getByRole('button', { name: 'Properties' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
+  await panels.getByRole('button', { name: 'Explorer' }).click();
+  await page.locator('.page-tree-view[data-workspace="layout"]').click();
+  await panels.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.locator('#pagePreview')).toBeVisible();
+  await expect(page.locator('#pageBuilder')).toBeHidden();
+  await expect(page.locator('#saveBtn')).toBeInViewport();
+});
+
+test('variable references include components, computed expressions and events and are navigable', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].computed = { doubled: 'count * 2' };
+  raw.pages[0].hooks = [{ id: 'watcher', label: 'Count event', watch: 'OwlTrackers.onChange(Page.count, "HP")', commands: ['Page.count += 1;'] }];
+  raw.pages[0].layout = [{ type: 'button', label: 'Increment', onclick: ['Page["count"] += 1;'] }];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#dirtyIndicator')).toHaveText('All changes saved');
+  await page.locator('.page-tree-view[data-workspace="variables"]').click();
+  await page.locator('#pageStateWorkspace [data-action="selectVar"][data-name="count"]').first().click();
+  const references = page.locator('.variable-references');
+  await expect(references.locator('[data-variable-reference]')).toHaveCount(3);
+  await expect(references).toContainText('Increment');
+  await expect(references).toContainText('doubled');
+  await expect(references).toContainText('Count event');
+  await references.getByRole('button', { name: /doubled/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('doubled');
+  await page.locator('#pageStateWorkspace [data-action="selectVar"][data-name="count"]').first().click();
+  await references.getByRole('button', { name: /Count event/ }).click();
+  await expect(page.locator('#hookLabelInput')).toHaveValue('Count event');
+  await page.locator('.page-tree-view[data-workspace="variables"]').click();
+  let warning = '';
+  page.once('dialog', async dialog => { warning = dialog.message(); await dialog.dismiss(); });
+  await page.locator('#pageStateWorkspace [data-action="deleteVar"][data-name="count"]').click();
+  expect(warning).toContain('Increment');
+  expect(warning).toContain('doubled');
+  expect(warning).toContain('Count event');
 });
 
 test('studio adapts to narrow windows and keeps navigation, inputs and Save usable', async ({ page }) => {

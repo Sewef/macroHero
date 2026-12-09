@@ -1,6 +1,6 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { splitDisplayText, displayDependencies, componentDependencies } from '../src/ui/displayBindings.js';
+import { splitDisplayText, displayDependencies, componentDependencies, scriptDependencies, scriptReferencesIdentifier } from '../src/ui/displayBindings.js';
 
 test('display interpolation handles nested braces, strings and parenthesized expressions', () => {
   const parts = splitDisplayText('Value ${({ label: "}", value: Page.hp }).value}; ${(Page.hp)}');
@@ -21,6 +21,14 @@ test('dynamic namespace access subscribes conservatively to the appropriate scop
   assert.deepEqual(displayDependencies('${Page[Global.key]}', 'sheet'), new Set(['sheet.*', 'Global.key']));
   assert.deepEqual(displayDependencies('${Pages.other[Global.key]}', 'sheet'), new Set(['other.*', 'Global.key']));
   assert.deepEqual(displayDependencies('${Pages[Global.page].hp}', 'sheet'), new Set(['Pages.*', 'Global.page']));
+});
+
+test('script dependencies parse bracket syntax and ignore comments and strings', () => {
+  assert.deepEqual(scriptDependencies('Page["hp"]++; Global["score"] += Pages.other["hp"]; // Page.ignored\nconst text = "Global.fake";', 'sheet'),
+    new Set(['sheet.hp', 'Global.score', 'other.hp']));
+  assert.equal(scriptDependencies('Page.', 'sheet'), null);
+  assert.equal(scriptReferencesIdentifier('count * 2', 'count'), true);
+  assert.equal(scriptReferencesIdentifier('Page.count + "count"', 'count'), false);
 });
 
 test('component subscriptions include values and dynamic option sources but exclude children', () => {

@@ -29,6 +29,7 @@
     "dompurify": "^3.4.2",
     "eslint-linter-browserify": "^10.11.0",
     "lit": "^3.3.3",
+    "lucide": "^1.89.0",
     "marked": "^18.0.3",
     "mathjs": "^15.1.0"
   }

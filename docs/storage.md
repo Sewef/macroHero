@@ -21,7 +21,9 @@ completion. New edits arriving during a save are flushed afterward; failed write
 remain queued for retry, with the newest value taking precedence. Actions surface
 write failures instead of reporting a successful save.
 
-Renaming a page, pruning removed declarations and resetting state read the current
+Studio page ID changes are staged until Save, when the project and renamed state
+are committed together in one transaction. Cancelling leaves persisted state
+unchanged. Pruning removed declarations and resetting state also read the current
 database and apply their changes inside a single transaction. This preserves
 unrelated state written by another window. Open windows still keep their own
 in-memory caches; this backend does not add live UI synchronization between them.

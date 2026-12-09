@@ -32,9 +32,9 @@ They retain the last successful result while refreshing, including empty results
 Only the first load shows a placeholder; refreshes keep `aria-busy` set until the
 new value and its final status are published together. Failed results show an
 error and do not count as a usable cache on retry.
-`feedback.js` reports action and refresh progress/results, with persistent,
-dismissible errors. Buttons accept an optional `variant`: `default`, `primary`
-or `danger`. Empty pages and projects offer guidance to the settings editor.
+Actions and refreshes report their loading and error states on their controls.
+Buttons accept an optional `variant`: `default`, `primary` or `danger`. Empty
+pages and projects offer guidance to the settings editor.
 
 Text controls keep drafts during label updates. Async display results are ignored
 when stale or disposed. Component cleanup cancels pending field timers and removes
@@ -46,8 +46,8 @@ see [storage.md](storage.md) for its layout, migration and save semantics.
 
 ## Styles
 
-`src/style.css` imports four modules in `src/styles`: theme, layout, controls and
-content. Shared shells, field labels and action states use common classes. Stack
+`src/style.css` imports theme, scrollbar, layout, controls and content modules
+from `src/styles`. Shared shells, field labels and action states use common classes. Stack
 variants are selected by CSS parent context rather than controller flags. Only
 configuration-dependent values (colors, columns, sizes) remain as CSS custom
 properties in templates; tooltip positions depend on the viewport.
@@ -56,8 +56,8 @@ properties in templates; tooltip positions depend on the viewport.
 runtime and Studio. Runtime pages retain compact spacing: rows share the available
 width on one line, and matrices respect their configured column count. Controls
 shrink within those columns while labels wrap and focus/disabled states remain
-visible. `studio.css` adjusts the editor layout for
-smaller windows, moving the inspector below the workspace when needed.
+visible. `studio.css` adjusts the editor layout for smaller windows, with panel
+switching in compact windows.
 Standard fields are 28px tall and actions start at 30px, growing for multiline
 labels. Value placeholders reserve the same line height as resolved values,
 including inside stacks, so loading and refreshes do not move surrounding content.
@@ -71,6 +71,15 @@ Studio associates labels with native fields and code editors. Field errors appea
 beside the affected control. Its status distinguishes pending field edits, unsaved
 project changes and saved changes. Valid variable/event drafts are applied when
 navigating away or saving the project; invalid drafts keep the affected field open.
+Studio's explorer exposes the object hierarchy of each page. The central design
+surface selects and moves objects, and the component palette inserts them into
+the selected layout or beside the selected object. Rows, stacks and matrices
+remain explicit containers; matrices accept only matrix buttons. The canvas can
+be zoomed without changing the saved layout. The expanded preview renders the
+actual runtime components in a separate frame and blocks control interactions. Computed
+expressions still run normally and can call integrations, so previewing a project
+can execute effects in those expressions. Variable references are found by static
+analysis; dynamic or invalid scripts may not be fully represented.
 
 ## Verification
 

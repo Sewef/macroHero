@@ -77,12 +77,12 @@ function createServices() {
   return context;
 }
 
-export function initUI(cfg) {
+export function initUI(cfg, { initialPage = 0 } = {}) {
   disposeUI();
   config = cfg;
   variableStore.setConfig(cfg);
   services = createServices();
-  currentPage = cfg.pages?.length ? 0 : null;
+  currentPage = cfg.pages?.length ? Math.min(Math.max(0, initialPage), cfg.pages.length - 1) : null;
   renderConfigUI();
   document.getElementById('loadingOverlay')?.classList.add('hidden');
   document.getElementById('content')?.classList.remove('hidden');

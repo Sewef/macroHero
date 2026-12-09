@@ -136,6 +136,22 @@ test('a project transaction abort leaves every previous page intact', async () =
   assert.equal(saved.pages.length, 2);
 });
 
+test('page state renames roll back when the project save fails', async () => {
+  const raw = config();
+  await writeProject('room', raw);
+  await writeRuntimeStateChanges('room', { first: { count: 42 } });
+  raw.pages[0].id = 'renamed';
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (value, ...args) {
+    if (this.name === 'pages' && value.id === 'renamed') throw new DOMException('Simulated quota failure', 'QuotaExceededError');
+    return put.call(this, value, ...args);
+  };
+  try { await assert.rejects(writeProject('room', raw, { pageIdRenames: { first: 'renamed' } }), /quota/); }
+  finally { IDBObjectStore.prototype.put = put; }
+  assert.deepEqual(await readRuntimeState('room'), { first: { count: 42 } });
+  assert.equal((await readProject('room')).pages[0].id, 'first');
+});
+
 test('maintenance transforms the current state without overwriting concurrent fields', async () => {
   await writeRuntimeStateChanges('room', { first: { count: 1 }, second: { value: 2 } });
   await Promise.all([

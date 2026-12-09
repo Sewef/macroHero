@@ -85,9 +85,9 @@ export async function getRoomId() {
 }
 
 // Store definitions by room and page; runtime values are stored separately.
-export async function saveStoredConfig(cfg) {
+export async function saveStoredConfig(cfg, options) {
     try {
-        await writeProject(await getRoomId(), cfg);
+        await writeProject(await getRoomId(), cfg, options);
         logger.log('Configuration committed to IndexedDB');
         return true;
     } catch (error) {
@@ -268,7 +268,6 @@ export async function openConfigModal(onSaved) {
     await OBR.modal.open({
         id: "macrohero.config",
         url: "/configModal.html",
-        width: 1240,
-        height: 840
+        fullScreen: true
     });
 }
