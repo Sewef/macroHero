@@ -7,8 +7,10 @@ import { getExpressionContext } from '/src/expressionHelpers.js';
 import { configureRuntimeStateStorage, flushPendingChanges } from '/src/storage.js';
 import { eventBus } from '/src/events/EventBus.js';
 import { ComponentRegistry } from '/src/ui/ComponentRegistry.js';
+import { mountHeaderIcons } from '/src/ui/headerIcons.js';
 
 window.OBR = OBR;
+mountHeaderIcons();
 const integrations = getExpressionContext();
 integrations.GoogleSheets.getRange = async () => [20, 15, 12, 10, 18];
 integrations.GoogleSheets.getValue = async (_sheet, _tab, range) => range === 'R9' ? 3 : 2;

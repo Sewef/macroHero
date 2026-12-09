@@ -68,6 +68,13 @@ class ComponentDirective extends AsyncDirective {
       this.dispose();
       this.Component = Component;
       this.component = new Component(item, page, services);
+      if (services.decorateComponentRoot) {
+        const attachRoot = this.component.attachRoot;
+        this.component.attachRoot = element => {
+          attachRoot(element);
+          if (element) services.decorateComponentRoot(element, item, page, presentation);
+        };
+      }
       this.component.requestUpdate = () => this.schedule();
       const pageKey = page.id || `page_${(page._pageIndex ?? 0) + 1}`;
       this.dependencies = componentDependencies(item, pageKey);

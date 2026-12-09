@@ -21,6 +21,14 @@ async function studio(page) {
   await expect(page.locator('#projectSettingsNav')).toBeVisible();
 }
 
+test('runtime header tools use Lucide icons with accessible names', async ({ page }) => {
+  await mount(page);
+  await expect(page.getByRole('button', { name: 'Refresh values' }).locator('svg.lucide-refresh-cw')).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.getByRole('button', { name: 'Open settings' }).locator('svg.lucide-sliders-horizontal')).toHaveAttribute('aria-hidden', 'true');
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  expect(await page.evaluate(() => window.settingsOpened)).toBe(true);
+});
+
 test('settings opens the Studio in an Owlbear fullscreen modal', async ({ page }) => {
   await page.goto('/tests/browser/fixture.html');
   await page.waitForFunction(() => window.harness);
@@ -560,15 +568,17 @@ test('studio edits the page on the design surface with its hierarchy in the expl
   const surface = page.getByLabel('Page design surface');
   await expect(surface.locator('[data-preview-path="1.0"]')).toBeVisible();
   await expect(page.locator('.editor-sidebar #pageBuilder .builder-block[data-path="1.0"]')).toBeVisible();
-  await surface.locator('[data-preview-path="1.0"]').click();
+  const action = surface.locator('[data-preview-path="1.0"]');
+  const actionBounds = await action.boundingBox();
+  await page.mouse.click(actionBounds.x + actionBounds.width / 2, actionBounds.y + actionBounds.height / 2);
   await expect(page.locator('#propertyPanel input[data-prop="label"]')).toHaveValue('Action');
   await expect(page.locator('.editor-sidebar #pageBuilder .builder-block[data-path="1.0"]')).toHaveClass(/selected/);
-  await expect(surface.locator('[data-preview-path="3.0"] .design-matrix-icon')).toHaveText('★');
-  await expect(surface.locator('[data-preview-path="3.0"] .design-matrix-label')).toHaveText('1');
-  await expect(surface.locator('[data-preview-path="3.0"] button')).toHaveAttribute('data-variant', 'primary');
-  const counterLabel = await surface.locator('[data-preview-path="2.1"] > label').boundingBox();
-  const counterControl = await surface.locator('[data-preview-path="2.1"] > .live-counter').boundingBox();
-  expect(counterLabel.y + counterLabel.height).toBeLessThanOrEqual(counterControl.y);
+  await expect(surface.locator('[data-preview-path="3.0"] .mh-matrix-icon')).toHaveText('★');
+  await expect(surface.locator('[data-preview-path="3.0"] .mh-matrix-label')).toHaveText('1');
+  await expect(surface.locator('[data-preview-path="3.0"]')).toHaveAttribute('data-variant', 'primary');
+  const counterLabel = await surface.locator('[data-preview-path="2.1"] > .mh-counter-label').boundingBox();
+  const counterControl = await surface.locator('[data-preview-path="2.1"] > .mh-counter-controls').boundingBox();
+  expect(counterLabel.x + counterLabel.width).toBeLessThanOrEqual(counterControl.x + 1);
   await page.screenshot({ path: 'test-results/studio-designer-1280.png' });
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole('group', { name: 'Studio panels' }).getByRole('button', { name: 'Layout' }).click();
@@ -583,6 +593,147 @@ test('studio edits the page on the design surface with its hierarchy in the expl
   await expect(zoom).toHaveText(`${initialZoom}%`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.screenshot({ path: 'test-results/studio-designer-390.png' });
+});
+
+test('designer selection keeps the toolbar height and canvas position stable', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].label = 'A very long page name for the selection breadcrumb';
+  raw.pages[0].layout = [{ type: 'stack', children: [
+    { type: 'row', children: [{ type: 'button', label: 'A very long selected action name', onclick: ['Page.count += 1;'] }] },
+  ] }];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/configModal.html');
+  const bar = page.locator('.design-selection-bar');
+  const surface = page.getByLabel('Page design surface');
+  const selected = surface.locator('[data-preview-path="0.0.0"]');
+  await expect(selected).toBeVisible();
+  const before = { bar: await bar.boundingBox(), surface: await surface.boundingBox() };
+  await selected.click();
+  await expect(page.locator('[data-locate-element]')).toBeVisible();
+  const after = { bar: await bar.boundingBox(), surface: await surface.boundingBox() };
+  expect(after.bar.height).toBe(before.bar.height);
+  expect(after.surface.y).toBe(before.surface.y);
+
+  await page.setViewportSize({ width: 320, height: 900 });
+  const panels = page.getByRole('group', { name: 'Studio panels' });
+  await panels.getByRole('button', { name: 'Layout' }).click();
+  await page.locator('[data-breadcrumb-root]').click();
+  const narrowBefore = { bar: await bar.boundingBox(), surface: await surface.boundingBox() };
+  await selected.click();
+  await panels.getByRole('button', { name: 'Layout' }).click();
+  const narrowAfter = { bar: await bar.boundingBox(), surface: await surface.boundingBox() };
+  expect(narrowAfter.bar.height).toBe(narrowBefore.bar.height);
+  expect(narrowAfter.surface.y).toBe(narrowBefore.surface.y);
+  const breadcrumb = page.locator('#builderBreadcrumb');
+  expect(await breadcrumb.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  const locate = page.locator('[data-locate-element]');
+  await locate.scrollIntoViewIfNeeded();
+  const breadcrumbBounds = await breadcrumb.boundingBox();
+  const locateBounds = await locate.boundingBox();
+  expect(locateBounds.x).toBeGreaterThanOrEqual(breadcrumbBounds.x);
+  expect(locateBounds.x + locateBounds.width).toBeLessThanOrEqual(breadcrumbBounds.x + breadcrumbBounds.width + 1);
+  expect(locateBounds.y).toBeGreaterThanOrEqual(narrowAfter.bar.y);
+  expect(locateBounds.y + locateBounds.height).toBeLessThanOrEqual(narrowAfter.bar.y + narrowAfter.bar.height);
+});
+
+test('studio design controls use the same styles as runtime controls', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].state = { count: 0, text: 'Hello', flag: true, choice: 'A' };
+  raw.pages[0].layout = [
+    { type: 'counter', label: 'Count', var: 'count' },
+    { type: 'button', label: 'Run', variant: 'primary', onclick: [] },
+    { type: 'input', label: 'Name', var: 'text' },
+    { type: 'checkbox', label: 'Enabled', var: 'flag' },
+    { type: 'toggle', label: 'Toggle', var: 'flag' },
+    { type: 'dropdown', label: 'Choice', var: 'choice', options: ['A', 'B'] },
+    { type: 'value', label: 'Count', var: 'count' },
+    { type: 'title', text: 'Heading' },
+    { type: 'text', text: 'Description' },
+    { type: 'divider' },
+    { type: 'matrix', columns: 2, children: [{ type: 'matrixButton', label: 'Tile', onclick: [] }] },
+    { type: 'row', children: [{ type: 'stack', children: [] }] },
+  ];
+  await mount(page, raw);
+  const styles = selector => page.locator(selector).evaluate(element => {
+    const style = getComputedStyle(element);
+    return { color: style.color, background: style.backgroundColor, fontSize: style.fontSize,
+      borderRadius: style.borderRadius, borderColor: style.borderColor };
+  });
+  const runtimeCounter = await styles('.mh-counter-controls');
+  const runtimeButton = await styles('.mh-layout-button');
+  const componentSelectors = [
+    '.mh-layout-input', '.mh-layout-checkbox', '.mh-layout-toggle', '.mh-layout-dropdown',
+    '.mh-layout-value', '.mh-layout-title', '.mh-layout-text', '.mh-layout-divider',
+    '.mh-layout-matrix', '.mh-layout-row', '.mh-layout-stack',
+  ];
+  const runtimeComponents = await Promise.all(componentSelectors.map(styles));
+  await page.evaluate(() => document.documentElement.classList.add('light-mode'));
+  const runtimeLightCounter = await styles('.mh-counter-controls');
+  const runtimeLightButton = await styles('.mh-layout-button');
+  await page.evaluate(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#pagePreview [data-preview-path="0"] .mh-counter-controls')).toBeVisible();
+  expect(await styles('#pagePreview [data-preview-path="0"] .mh-counter-controls')).toEqual(runtimeCounter);
+  expect(await styles('#pagePreview [data-preview-path="1"].mh-layout-button')).toEqual(runtimeButton);
+  for (const [index, selector] of componentSelectors.entries()) {
+    expect(await styles(`#pagePreview ${selector}`)).toEqual(runtimeComponents[index]);
+  }
+  await page.evaluate(() => document.documentElement.classList.add('mh-light'));
+  await expect.poll(() => styles('#pagePreview [data-preview-path="0"] .mh-counter-controls')).toEqual(runtimeLightCounter);
+  await expect.poll(() => styles('#pagePreview [data-preview-path="1"].mh-layout-button')).toEqual(runtimeLightButton);
+});
+
+test('runtime controls on the design surface do not execute actions or persist state', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [
+    { type: 'counter', label: 'Count', var: 'count' },
+    { type: 'button', label: 'Run', onclick: ['Page.count += 1;'] },
+  ];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  const counter = page.locator('#pagePreview [data-preview-path="0"]');
+  await expect(counter.locator('.mh-counter-input')).toHaveValue('0');
+  await counter.getByRole('button', { name: 'Increase Count' }).click();
+  await expect(page.locator('#propertyPanel')).toContainText('counter');
+  await expect(page.locator('#pagePreview [data-preview-path="0"] .mh-counter-input')).toHaveValue('0');
+  await page.locator('#pagePreview [data-preview-path="1"]').click();
+  await expect(page.locator('#propertyPanel input[data-prop="label"]')).toHaveValue('Run');
+  expect(await page.evaluate(async () => (await import('/src/persistence.js')).readRuntimeState('test-room'))).toEqual({});
+});
+
+test('switching Studio pages and workspaces disposes design theme observers', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages.push({ id: 'second', label: 'Second', state: {}, computed: {}, layout: [] });
+  await page.addInitScript(raw => {
+    localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw));
+    const OriginalObserver = window.MutationObserver;
+    window.designObservers = 0;
+    window.MutationObserver = class extends OriginalObserver {
+      observe(target, options) {
+        if (target === document.documentElement && options.attributeFilter?.join(',') === 'class,style' && !this.designObserver) {
+          this.designObserver = true;
+          window.designObservers++;
+        }
+        return super.observe(target, options);
+      }
+      disconnect() {
+        if (this.designObserver) { this.designObserver = false; window.designObservers--; }
+        return super.disconnect();
+      }
+    };
+  }, raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#pagePreview .runtime-design-host')).toBeVisible();
+  expect(await page.evaluate(() => window.designObservers)).toBe(1);
+  await page.getByRole('button', { name: 'Open page Second' }).click();
+  await expect(page.locator('#pageLabelInput')).toHaveValue('Second');
+  expect(await page.evaluate(() => window.designObservers)).toBe(1);
+  await page.locator('#globalVariablesNav').click();
+  expect(await page.evaluate(() => window.designObservers)).toBe(0);
+  await page.getByRole('button', { name: 'Open page First' }).click();
+  await expect(page.locator('#pageLabelInput')).toHaveValue('First');
+  expect(await page.evaluate(() => window.designObservers)).toBe(1);
 });
 
 test('binding options show variable names without repeating their group', async ({ page }) => {
@@ -629,7 +780,7 @@ test('studio composes layouts on the surface and enforces matrix contents', asyn
   await expect(page.locator('#pagePreview [data-preview-path="1.0"]')).toBeVisible();
   await page.locator('[data-breadcrumb-root]').click();
   await palette.getByRole('button', { name: 'Row', exact: true }).dragTo(page.locator('#pagePreview [data-preview-path="1.0"]'));
-  await expect(page.locator('#pagePreview .live-kind-row')).toHaveCount(1);
+  await expect(page.locator('#pagePreview .mh-layout-row')).toHaveCount(1);
   await palette.getByRole('button', { name: 'Text', exact: true }).click();
   await page.locator('#pagePreview [data-preview-path="2"]').dragTo(page.locator('#pagePreview [data-preview-path="0"]'));
   await expect(page.locator('#pagePreview [data-preview-path="0.1"]')).toBeVisible();
@@ -675,8 +826,8 @@ test('designer edits relative layout widths and preserves matrix columns', async
   expect(await page.evaluate(() => window.modalClosed)).toBeFalsy();
   await width.fill('2');
   await expect(width).not.toHaveAttribute('aria-invalid');
-  await expect.poll(async () => page.locator('#pagePreview [data-preview-path="0"] > .live-container > .live-component').evaluateAll(nodes => nodes[1].getBoundingClientRect().width / nodes[0].getBoundingClientRect().width)).toBeGreaterThan(1.8);
-  await expect(page.locator('#pagePreview [data-preview-path="0.1"] .live-container-matrix')).toHaveCSS('grid-template-columns', /(?:\S+\s+){12}\S+/);
+  await expect.poll(async () => page.locator('#pagePreview [data-preview-path="0"] > [data-preview-path]').evaluateAll(nodes => nodes[1].getBoundingClientRect().width / nodes[0].getBoundingClientRect().width)).toBeGreaterThan(1.8);
+  await expect(page.locator('#pagePreview [data-preview-path="0.1"]')).toHaveCSS('grid-template-columns', /(?:\S+\s+){12}\S+/);
   await page.locator('#saveBtn').click();
   await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
   const saved = await page.evaluate(async () => (await import('/src/persistence.js')).readProject('test-room'));
@@ -703,7 +854,7 @@ test('objects can be dragged from the explorer into a layout on the surface', as
   await page.mouse.down();
   await page.mouse.move(end.x + 8, end.y + 8, { steps: 8 });
   await page.mouse.up();
-  await expect(page.locator('#pagePreview [data-preview-path="0.1"]')).toContainText('Status');
+  await expect(page.locator('#pagePreview [data-preview-path="0"]')).toContainText('Status');
   await expect(page.locator('#pagePreview [data-preview-path="1"]')).toHaveCount(0);
 });
 
@@ -740,7 +891,7 @@ test('Studio opens the local Xalithra layout on the design surface', async ({ pa
   await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
   await page.goto('/configModal.html');
   const surface = page.getByLabel('Page design surface');
-  await expect(surface.locator('.live-component').first()).toBeVisible();
+  await expect(surface.locator('[data-preview-path]').first()).toBeVisible();
   await expect(page.locator('[data-builder-page="0"] .builder-block').first()).toBeVisible();
   await page.screenshot({ path: 'test-results/studio-xalithra.png' });
 });

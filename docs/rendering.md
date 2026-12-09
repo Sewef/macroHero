@@ -1,8 +1,8 @@
 # Lit rendering
 
 JSON v3, state/computed declarations, commands and integrations remain the data
-model. Lit templates render into the regular DOM, without wrapper elements or
-Shadow DOM.
+model. Runtime Lit templates render into the regular DOM without wrapper elements.
+The Studio design surface isolates the same components and styles in Shadow DOM.
 
 ## Rendering and lifecycle
 
@@ -75,11 +75,12 @@ Studio's explorer exposes the object hierarchy of each page. The central design
 surface selects and moves objects, and the component palette inserts them into
 the selected layout or beside the selected object. Rows, stacks and matrices
 remain explicit containers; matrices accept only matrix buttons. The canvas can
-be zoomed without changing the saved layout. The expanded preview renders the
-actual runtime components in a separate frame and blocks control interactions. Computed
-expressions still run normally and can call integrations, so previewing a project
-can execute effects in those expressions. Variable references are found by static
-analysis; dynamic or invalid scripts may not be fully represented.
+be zoomed without changing the saved layout. Its controls are read-only and it
+does not evaluate computed expressions. The expanded preview renders the actual
+runtime in a separate frame and blocks control interactions. Its computed expressions
+still run normally and can call integrations, so previewing a project can execute
+effects in those expressions. Variable references are found by static analysis;
+dynamic or invalid scripts may not be fully represented.
 
 ## Verification
 

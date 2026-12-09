@@ -97,8 +97,9 @@ button:disabled, input:disabled, select:disabled { opacity: 0.6; cursor: not-all
 .design-tool span { max-width: 100%; overflow: hidden; font-size: 10px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
 .design-tool:hover:not(:disabled) { color: var(--text); background: var(--panel2); border-color: var(--border); }
 .design-tool:active:not(:disabled) { cursor: grabbing; }
-.design-selection-bar { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; min-height: 40px; padding: 3px 10px; border-bottom: 1px solid var(--border); }
-.design-selection-bar .builder-breadcrumb { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+.design-selection-bar { display: flex; flex: 0 0 44px; align-items: center; gap: 8px; height: 44px; min-height: 44px; padding: 3px 10px; border-bottom: 1px solid var(--border); }
+.design-selection-bar .builder-breadcrumb { flex: 1; min-width: 0; height: 100%; padding: 0; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; white-space: nowrap; }
+.design-selection-bar .builder-breadcrumb button { flex: 0 0 auto; height: 28px; min-height: 28px; }
 .design-selection-bar .builder-breadcrumb [data-locate-element] { margin-left: 0; }
 .design-actions { display: flex; flex: 0 0 auto; gap: 2px; }
 .design-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; color: var(--text2); background: transparent; border: 1px solid transparent; border-radius: 4px; }
@@ -106,7 +107,7 @@ button:disabled, input:disabled, select:disabled { opacity: 0.6; cursor: not-all
 .design-icon-button.danger:hover:not(:disabled) { color: var(--red); }
 .design-surface { overflow-x: auto; padding: 16px; background-color: var(--bg); background-image: linear-gradient(color-mix(in srgb, var(--border) 48%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--border) 48%, transparent) 1px, transparent 1px); background-size: 24px 24px; }
 .design-surface .preview-fit-stage { width: min(100%, var(--preview-width)); margin: 0 auto; overflow: visible; }
-.design-surface .live-preview-surface { padding: 12px; background: var(--surface); border-radius: 2px; box-shadow: var(--shadow-lg); }
+.design-surface .live-preview-surface { padding: 0; background: var(--surface); border-radius: 2px; box-shadow: var(--shadow-lg); }
 .design-empty-page { padding: 8px; color: var(--text3); font-size: var(--font-xs); }
 .design-surface .live-component { position: relative; border-radius: 2px; }
 .design-surface .live-component:hover { outline: 1px solid var(--accent); outline-offset: 1px; }

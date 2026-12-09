@@ -14,7 +14,7 @@ import { normalizePageId } from '../configSchema.js';
 import { getStateDefault } from '../variableScope.js';
 import { deepClone } from '../utils.js';
 import { enhanceCodeEditors } from './codeEditors.js';
-import { parseMd } from '../ui/markdownUtils.js';
+import { mountDesignContent, disposeDesignContent } from './designRenderer.js';
 import { displayDependencies, scriptDependencies, scriptReferencesIdentifier, splitDisplayText } from '../ui/displayBindings.js';
 import { createElement, Columns3, Rows3, Grid3X3, MousePointer2, Hash, TextCursorInput, ToggleLeft, SquareCheck, List, Minus, Type, Text, Square, Play, Copy, Trash2, ArrowUp, ArrowDown, CornerUpLeft, GripVertical, ChevronDown, ChevronRight, ZoomIn, ZoomOut, Maximize2 } from 'lucide';
 import { enhanceForm, setFieldError, clearFieldError, clearFormErrors } from './formFeedback.js';
@@ -1242,16 +1242,15 @@ function _renderPreview(pageIndex) {
   if (!preview) return;
   const scrollTop = preview.scrollTop;
   const scrollLeft = preview.scrollLeft;
-  const layout = _config.pages[pageIndex].layout || [];
   const previewWidth = Math.max(240, Number(_config.global?.width) || 600);
   const previewHeight = Math.max(240, Number(_config.global?.height) || 600);
+  disposeDesignContent(preview.querySelector('.runtime-design-host'));
   preview.style.setProperty('--preview-width', `${previewWidth}px`);
   preview.style.setProperty('--preview-height', `${previewHeight}px`);
-  preview.innerHTML = `<div class="preview-fit-stage"><div class="live-preview-surface">${layout.length
-    ? layout.map((item, idx) => _renderPreviewNode(item, [idx], pageIndex)).join('')
-    : '<div class="design-empty-page">Empty page</div>'}</div></div>`;
+  preview.innerHTML = '<div class="preview-fit-stage"><div class="live-preview-surface"><div class="runtime-design-host"></div></div></div>';
+  const shadow = mountDesignContent(preview.querySelector('.runtime-design-host'), _config, pageIndex, _selection, _blockLabel);
   _fitPreviewToFrame(preview, previewWidth, previewHeight);
-  _attachPreviewActions(preview, pageIndex);
+  _attachPreviewActions(preview, pageIndex, shadow);
   preview.scrollTop = scrollTop;
   preview.scrollLeft = scrollLeft;
 }
@@ -1285,109 +1284,75 @@ function _fitPreviewToFrame(preview, previewWidth, previewHeight) {
 }
 
 function _disposeDesignPreview() {
+  disposeDesignContent(document.querySelector('#pagePreview .runtime-design-host'));
   _previewResizeObserver?.disconnect();
   _previewResizeObserver = null;
 }
 
-function _renderPreviewNode(item, path, pageIndex) {
-  const type = (item.type || 'unknown').toLowerCase();
-  const pathStr = path.join('.');
-  const selected = pageIndex === _selectedPageIndex && _activeWorkspace === 'screen-layout'
-    && _selection.kind === 'element' && _samePath(_selection.path, path) ? 'selected' : '';
-  const children = _getChildren(item) || [];
-  const colorVars = [];
-  if (['stack', 'matrix'].includes(type) && Number(item.flex) > 0) colorVars.push(`flex:${Number(item.flex)} 1 0`);
-  if (item.color) {
-    colorVars.push(`--component-color:${_attr(item.color)}`);
-    colorVars.push(`--component-contrast:${_contrastColor(item.color)}`);
-  }
-  if (item.borderColor) colorVars.push(`--component-border:${_attr(item.borderColor)}`);
-  const colorStyle = colorVars.length ? ` style="${colorVars.join(';')}"` : '';
-  const colorClasses = `${item.color ? 'has-custom-color' : ''} ${item.borderColor ? 'has-custom-border' : ''}`;
-  const shell = content => `<div class="live-component live-kind-${_attr(type)} ${selected} ${colorClasses}" data-preview-path="${pathStr}" draggable="true" role="button" tabindex="0" aria-label="${_attr(`${type}: ${_blockLabel(item)}`)}" title="${_attr(`${type}: ${_blockLabel(item)}`)}"${colorStyle}>${content}</div>`;
-
-  if (CONTAINER_TYPES.has(type)) {
-    const rawColumns = Number(item.columns);
-    const columns = Number.isFinite(rawColumns) && rawColumns >= 1 ? Math.floor(rawColumns) : 4;
-    const style = type === 'matrix' ? ` style="--preview-columns:${columns}"` : '';
-    return shell(`<div class="live-container live-container-${type}"${style}><span class="design-container-label">${_esc(type)}${type === 'matrix' ? ` · ${columns}` : ''}</span>${children.length
-      ? children.map((child, index) => _renderPreviewNode(child, [...path, index], pageIndex)).join('')
-      : '<span class="live-empty">Empty</span>'}</div>`);
-  }
-
-  const value = _previewVariableValue(item.var, pageIndex);
-  switch (type) {
-    case 'title': return shell(`<h3>${_esc(item.text || 'Title')}</h3>`);
-    case 'text': return shell(`<div class="live-markdown">${parseMd(item.text || 'Text', { preserveExpressions: true })}</div>`);
-    case 'divider': return shell('<hr />');
-    case 'button': return shell(`<button type="button" tabindex="-1" data-variant="${_attr(item.variant || 'default')}">${_esc(item.label || 'Button')}</button>`);
-    case 'matrixbutton': {
-      const icon = item.icon ? (item.icon.startsWith('http') || item.icon.includes('.')
-        ? `<img class="design-matrix-icon" src="${_attr(item.icon)}" alt="">`
-        : `<span class="design-matrix-icon">${_esc(item.icon)}</span>`) : '';
-      return shell(`<button type="button" class="live-matrix-button" tabindex="-1" data-variant="${_attr(item.variant || 'default')}">${icon}<span class="design-matrix-label">${_esc(item.label || '')}</span></button>`);
-    }
-    case 'value': return shell(`<label>${_esc(item.label || item.var || 'Value')}</label><output>${_esc(value)}</output>`);
-    case 'input': return shell(`<label>${_esc(item.label || item.var || 'Input')}</label><input tabindex="-1" value="${_attr(value)}" placeholder="${_attr(item.placeholder || '')}" readonly />`);
-    case 'counter': return shell(`<label>${_esc(item.label || item.var || 'Counter')}</label><div class="live-counter"><button tabindex="-1">−</button><strong>${_esc(value)}</strong><button tabindex="-1">+</button></div>`);
-    case 'checkbox': return shell(`<label class="live-check"><input type="checkbox" tabindex="-1" ${value === true || value === 'true' ? 'checked' : ''} /> ${_esc(item.label || item.var || 'Checkbox')}</label>`);
-    case 'toggle': return shell(`<div class="live-toggle"><span>${_esc(item.label || item.var || 'Toggle')}</span><i class="${value ? 'on' : ''}"></i></div>`);
-    case 'dropdown': return shell(`<label>${_esc(item.label || item.var || 'Select')}</label><select tabindex="-1"><option>${_esc(value || item.options?.[0]?.label || item.options?.[0] || 'Select…')}</option></select>`);
-    default: return shell(`<span>${_esc(_blockLabel(item))}</span>`);
-  }
+function _designElementFromEvent(preview, event) {
+  const shadow = preview.querySelector('.runtime-design-host')?.shadowRoot;
+  const element = event.composedPath?.().find(node => node?.dataset?.previewPath !== undefined);
+  if (element) return element;
+  return shadow?.elementFromPoint(event.clientX, event.clientY)?.closest('[data-preview-path]') || null;
 }
 
-function _contrastColor(value) {
-  const raw = String(value || '').trim();
-  let red;
-  let green;
-  let blue;
-  const hex = _normalizeColorForPicker(raw);
-  if (hex) {
-    red = parseInt(hex.slice(1, 3), 16);
-    green = parseInt(hex.slice(3, 5), 16);
-    blue = parseInt(hex.slice(5, 7), 16);
-  } else {
-    const rgb = raw.match(/^rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)/i);
-    if (!rgb) return 'var(--text)';
-    [, red, green, blue] = rgb.map(Number);
-  }
-  return (0.299 * red + 0.587 * green + 0.114 * blue) / 255 > 0.5 ? '#111' : '#fff';
+function _clearDesignDropTargets(preview) {
+  preview?.classList.remove('design-drop-target');
+  preview?.querySelector('.runtime-design-host')?.shadowRoot?.querySelectorAll('.design-drop-target')
+    .forEach(element => element.classList.remove('design-drop-target'));
 }
 
-function _attachPreviewActions(preview, pageIndex) {
+function _attachPreviewActions(preview, pageIndex, shadow) {
+  let disabledPointer = null;
   preview.onclick = event => {
-    if (event.target.closest?.('[data-preview-path]')) return;
+    if (_designElementFromEvent(preview, event)) return;
     _selection = { kind: 'page' };
     _refreshLayoutEditor(pageIndex);
   };
-  preview.querySelectorAll('[data-preview-path]').forEach(item => {
-    addTrackedListener(item, 'click', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      _selectElement(item.dataset.previewPath.split('.').map(Number));
-    });
-    addTrackedListener(item, 'keydown', event => {
-      if (event.target !== item || !['Enter', ' '].includes(event.key)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const path = item.dataset.previewPath;
-      _selectElement(path.split('.').map(Number));
-      preview.querySelector(`[data-preview-path="${path}"]`)?.focus({ preventScroll: true });
-    });
-  });
+  shadow.addEventListener('pointerdown', event => {
+    const item = _designElementFromEvent(preview, event);
+    disabledPointer = item?.matches(':disabled') ? { path: item.dataset.previewPath, x: event.clientX, y: event.clientY } : null;
+  }, true);
+  shadow.addEventListener('pointerup', event => {
+    const item = _designElementFromEvent(preview, event);
+    if (!disabledPointer || item?.dataset.previewPath !== disabledPointer.path
+      || Math.hypot(event.clientX - disabledPointer.x, event.clientY - disabledPointer.y) >= 4) return;
+    event.preventDefault();
+    event.stopPropagation();
+    _selectElement(disabledPointer.path.split('.').map(Number));
+    disabledPointer = null;
+  }, true);
+  shadow.addEventListener('click', event => {
+    const item = _designElementFromEvent(preview, event);
+    if (!item) return;
+    event.preventDefault();
+    event.stopPropagation();
+    _selectElement(item.dataset.previewPath.split('.').map(Number));
+  }, true);
+  shadow.addEventListener('keydown', event => {
+    const item = _designElementFromEvent(preview, event);
+    if (!item || event.target !== item || !['Enter', ' '].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const path = item.dataset.previewPath;
+    _selectElement(path.split('.').map(Number));
+    preview.querySelector('.runtime-design-host')?.shadowRoot?.querySelector(`[data-preview-path="${path}"]`)?.focus({ preventScroll: true });
+  }, true);
+  for (const type of ['contextmenu', 'input', 'change', 'submit']) {
+    shadow.addEventListener(type, event => { event.preventDefault(); event.stopPropagation(); }, true);
+  }
   preview.ondragstart = event => {
-    const item = event.target.closest('[data-preview-path]');
-    if (!item || !preview.contains(item)) return;
+    const item = _designElementFromEvent(preview, event);
+    if (!item) return;
     _designDrag = { pageIndex, path: _pathFromDataset(item.dataset.previewPath) };
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', item.dataset.previewPath);
     event.stopPropagation();
   };
-  preview.ondragend = () => { _designDrag = null; preview.querySelectorAll('.design-drop-target').forEach(item => item.classList.remove('design-drop-target')); };
+  preview.ondragend = () => { _designDrag = null; _clearDesignDropTargets(preview); };
   preview.ondragover = event => {
     const target = _designDropTarget(preview, pageIndex, event);
-    preview.querySelectorAll('.design-drop-target').forEach(item => item.classList.remove('design-drop-target'));
+    _clearDesignDropTargets(preview);
     if (!target) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = _designDrag.type ? 'copy' : 'move';
@@ -1395,7 +1360,7 @@ function _attachPreviewActions(preview, pageIndex) {
   };
   preview.ondrop = event => {
     const target = _designDropTarget(preview, pageIndex, event);
-    preview.querySelectorAll('.design-drop-target').forEach(item => item.classList.remove('design-drop-target'));
+    _clearDesignDropTargets(preview);
     if (!target) return;
     event.preventDefault();
     if (_designDrag.type) _placeDesignElement(pageIndex, _designDrag.type, target.parentPath, target.index);
@@ -1408,8 +1373,8 @@ function _designDropTarget(preview, pageIndex, event) {
   if (!_designDrag || (_designDrag.path && _designDrag.pageIndex !== pageIndex)) return null;
   const layout = _config.pages[pageIndex]?.layout;
   if (!layout) return null;
-  const element = event.target.closest?.('[data-preview-path]');
-  const path = element && preview.contains(element) ? _pathFromDataset(element.dataset.previewPath) : null;
+  const element = _designElementFromEvent(preview, event);
+  const path = element ? _pathFromDataset(element.dataset.previewPath) : null;
   const item = path ? _getNodeAt(layout, path) : null;
   let parentPath = [];
   let index = layout.length;
@@ -1428,19 +1393,6 @@ function _designDropTarget(preview, pageIndex, event) {
   const valid = _designDrag.type ? _canPlaceInParent({ type: _designDrag.type }, parent)
     : _canDropAt(pageIndex, _designDrag.path, parentPath, index);
   return valid ? { element, parentPath, index } : null;
-}
-
-function _previewVariableValue(name, pageIndex) {
-  if (!name) return '—';
-  const page = _config.pages?.[pageIndex] || {};
-  const entry = page.state?.[name] ?? _config.global?.state?.[name];
-  if (entry !== undefined) {
-    const value = entry && typeof entry === 'object' && 'default' in entry ? entry.default : entry;
-    return _formatValueForInput(value);
-  }
-  const computed = page.computed?.[name] ?? _config.global?.computed?.[name];
-  if (computed !== undefined) return 'ƒ Calculated value';
-  return `? ${name}`;
 }
 
 function _openPreviewOverlay(pageIndex) {
@@ -1576,8 +1528,7 @@ function _attachBuilderDragDrop(container, pageIndex) {
       node.classList.remove('dragging', 'drop-active', 'drop-disabled', 'drop-inside');
     });
     const preview = document.getElementById('pagePreview');
-    preview?.classList.remove('design-drop-target');
-    preview?.querySelectorAll('.design-drop-target').forEach(node => node.classList.remove('design-drop-target'));
+    _clearDesignDropTargets(preview);
     _dropTarget = null;
   };
 
@@ -1605,8 +1556,7 @@ function _attachBuilderDragDrop(container, pageIndex) {
   const updatePointerTarget = event => {
     const hitTarget = document.elementFromPoint(event.clientX, event.clientY);
     const preview = document.getElementById('pagePreview');
-    preview?.classList.remove('design-drop-target');
-    preview?.querySelectorAll('.design-drop-target').forEach(node => node.classList.remove('design-drop-target'));
+    _clearDesignDropTargets(preview);
     if (preview && hitTarget && preview.contains(hitTarget)) {
       const target = _designDropTarget(preview, pageIndex, { target: hitTarget, clientX: event.clientX, clientY: event.clientY });
       _clearActiveDropIndicator(container);

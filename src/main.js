@@ -8,6 +8,7 @@ import { getGoogleSheetsCredentials } from "./commands/integrations/GoogleSheets
 import { flushPendingChanges } from "./storage.js";
 import { createDebugLogger } from "./debugMode.js";
 import { hookEngine } from "./engines/HookEngine.js";
+import { mountHeaderIcons } from './ui/headerIcons.js';
 
 // Debug logger
 const logger = createDebugLogger('main');
@@ -44,6 +45,7 @@ async function openSettings() {
     if (button) { button.dataset.state = 'error'; button.title = `Could not open settings: ${error?.message || String(error)}`; }
   }
 }
+mountHeaderIcons();
 document.getElementById("configBtn").onclick = openSettings;
 document.getElementById("reloadBtn").onclick = reloadCurrentPage;
 

@@ -1,5 +1,6 @@
 /** Shared state/command controller for Lit templates. */
 import { html } from 'lit';
+import { ref } from 'lit/directives/ref.js';
 import { styleMap } from 'lit/directives/style-map.js';
 import { getVariableDefinition } from '../variableScope.js';
 import { createDebugLogger } from '../debugMode.js';
@@ -69,7 +70,7 @@ export class UIComponent {
   }
 
   missingVariable() {
-    return html`<div class="mh-value-error">Variable not found: ${this.item.var}</div>`;
+    return html`<div class="mh-value-error" ${ref(this.attachRoot)}>Variable not found: ${this.item.var}</div>`;
   }
 
   handleError(context, error) {
