@@ -11,7 +11,7 @@ const designStyles = `
   [data-preview-path] { cursor: pointer; }
   [data-preview-path]:hover { outline: 1px solid var(--mh-accent); outline-offset: 1px; }
   [data-preview-path][data-design-selected] { outline: 2px solid var(--mh-accent); outline-offset: 1px; }
-  [data-preview-path].design-drop-target { outline: 2px dashed #22d3ee; outline-offset: 2px; }
+  [data-preview-path].design-drop-target { outline: 2px dashed var(--mh-cyan); outline-offset: 2px; }
   [data-design-empty] { min-height: 32px; outline: 1px dashed var(--mh-border-light); }
   [data-preview-path].mh-layout-divider { position: relative; }
   [data-preview-path].mh-layout-divider::before { content: ''; position: absolute; inset: -6px 0; }
@@ -25,10 +25,10 @@ export function mountDesignContent(host, config, pageIndex, selection, labelFor)
   activeHost = host;
   const shadow = host.attachShadow({ mode: 'open' });
   const syncTheme = () => {
-    host.classList.toggle('light-mode', document.documentElement.classList.contains('mh-light'));
+    host.classList.toggle('light-mode', document.documentElement.classList.contains('light-mode'));
     const theme = getComputedStyle(document.documentElement);
-    host.style.setProperty('--mh-accent', theme.getPropertyValue('--accent').trim());
-    host.style.setProperty('--mh-accent-hover', theme.getPropertyValue('--accent-dim').trim());
+    host.style.setProperty('--mh-accent', theme.getPropertyValue('--mh-accent').trim());
+    host.style.setProperty('--mh-accent-hover', theme.getPropertyValue('--mh-accent-hover').trim());
   };
   syncTheme();
   const themeObserver = new MutationObserver(syncTheme);

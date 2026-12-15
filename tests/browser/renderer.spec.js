@@ -260,7 +260,7 @@ test('changing config updates tab labels and handlers even when page count is un
   await expect(page.locator('.mh-value-content')).toHaveText('3');
 });
 
-test('shared field CSS handles compact stacks, themes, custom dividers and matrix icons', async ({ page }) => {
+test('shared field CSS handles stacks, themes, custom dividers and matrix icons', async ({ page }) => {
   await mount(page, config([
     { type: 'stack', border: true, children: [
       { type: 'input', var: 'name', label: 'Name' },
@@ -275,8 +275,8 @@ test('shared field CSS handles compact stacks, themes, custom dividers and matri
   ], { name: 'Ada', count: 3 }));
   for (const width of [320, 800]) {
     await page.setViewportSize({ width, height: 600 });
-    await expect(page.locator('.mh-layout-stack > .mh-layout-input')).toHaveCSS('flex-direction', 'row');
-    await expect(page.locator('.mh-layout-stack > .mh-layout-value')).toHaveCSS('display', 'flex');
+    await expect(page.locator('.mh-layout-stack > .mh-layout-input')).toHaveCSS('flex-direction', 'column');
+    await expect(page.locator('.mh-layout-stack > .mh-layout-value')).toHaveCSS('display', 'grid');
     await expect(page.locator('.mh-layout-divider')).toHaveCSS('border-top-style', 'dashed');
     await expect(page.locator('.mh-layout-divider')).toHaveCSS('border-top-width', '2px');
     const icon = await page.locator('.mh-matrix-icon-img').boundingBox();

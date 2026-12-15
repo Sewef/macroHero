@@ -68,7 +68,7 @@ test('scrollbars follow the theme in the workspace and Studio', async ({ page })
   expect(studioDark.width).toBe('thin');
   expect(studioDark.color).not.toBe('auto');
   const studioLight = await sidebar.evaluate(element => {
-    document.documentElement.classList.add('mh-light');
+    document.documentElement.classList.add('light-mode');
     return getComputedStyle(element).scrollbarColor;
   });
   expect(studioLight).not.toBe(studioDark.color);
@@ -251,7 +251,7 @@ test('common controls use compact heights while longer content can grow', async 
     }
     expect((await page.locator('#content > .mh-layout-value').boundingBox()).height).toBeLessThanOrEqual(41);
     for (const field of await page.locator('.mh-layout-stack > .mh-control').all()) {
-      expect((await field.boundingBox()).height).toBeLessThanOrEqual(36);
+      expect((await field.boundingBox()).height).toBeLessThanOrEqual(52);
     }
   }
   await page.evaluate(() => {
@@ -342,8 +342,7 @@ test('dense rows and matrices preserve their configured columns in compact windo
     }
     const input = page.locator('.mh-layout-stack .mh-input-field');
     const label = page.locator('.mh-layout-stack .mh-input-label');
-    expect((await label.boundingBox()).y).toBeLessThan((await input.boundingBox()).y + (await input.boundingBox()).height);
-    expect((await label.boundingBox()).x + (await label.boundingBox()).width).toBeLessThanOrEqual((await input.boundingBox()).x);
+    expect((await label.boundingBox()).y + (await label.boundingBox()).height).toBeLessThanOrEqual((await input.boundingBox()).y);
     const columns = await page.locator('.mh-layout-row').last().evaluate(el => [...el.children].map(child => child.getBoundingClientRect().width));
     expect(columns[1] / columns[0]).toBeCloseTo(2, 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -578,7 +577,7 @@ test('studio edits the page on the design surface with its hierarchy in the expl
   await expect(surface.locator('[data-preview-path="3.0"]')).toHaveAttribute('data-variant', 'primary');
   const counterLabel = await surface.locator('[data-preview-path="2.1"] > .mh-counter-label').boundingBox();
   const counterControl = await surface.locator('[data-preview-path="2.1"] > .mh-counter-controls').boundingBox();
-  expect(counterLabel.x + counterLabel.width).toBeLessThanOrEqual(counterControl.x + 1);
+  expect(counterLabel.y + counterLabel.height).toBeLessThanOrEqual(counterControl.y + 1);
   await page.screenshot({ path: 'test-results/studio-designer-1280.png' });
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole('group', { name: 'Studio panels' }).getByRole('button', { name: 'Layout' }).click();
@@ -637,6 +636,114 @@ test('designer selection keeps the toolbar height and canvas position stable', a
   expect(locateBounds.y + locateBounds.height).toBeLessThanOrEqual(narrowAfter.bar.y + narrowAfter.bar.height);
 });
 
+test('stack nesting preserves the presentation of its controls', async ({ page }) => {
+  const raw = structuredClone(project);
+  const fields = [
+    { type: 'input', label: 'Count', var: 'count' },
+    { type: 'counter', label: 'Count', var: 'count' },
+    { type: 'value', label: 'Count', var: 'count' },
+  ];
+  raw.pages[0].layout = [...fields, { type: 'stack', children: [
+    ...structuredClone(fields), { type: 'stack', children: structuredClone(fields) },
+  ] }];
+  await mount(page, raw);
+  for (const width of [320, 800]) {
+    await page.setViewportSize({ width, height: 800 });
+    const groups = await page.locator('#content').evaluate(content => {
+      const presentation = element => [element, ...element.querySelectorAll('*')].map(node => {
+        const style = getComputedStyle(node);
+        return {
+          display: style.display, direction: style.flexDirection,
+          columns: style.gridTemplateColumns, rows: style.gridTemplateRows,
+          fontSize: style.fontSize, align: style.alignItems, gap: style.gap,
+          padding: style.padding, after: getComputedStyle(node, '::after').content,
+          height: node.getBoundingClientRect().height,
+        };
+      });
+      return [...content.querySelectorAll('.mh-control')].map(presentation);
+    });
+    expect(groups.slice(3, 6)).toEqual(groups.slice(0, 3));
+    expect(groups.slice(6, 9)).toEqual(groups.slice(0, 3));
+  }
+});
+
+test('Studio native fields and buttons share runtime themes and interaction states', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [
+    { type: 'input', label: 'Count', var: 'count' },
+    { type: 'button', label: 'Run', onclick: [] },
+  ];
+  const themes = [
+    { mode: 'DARK' },
+    { mode: 'LIGHT', primary: { main: '#6d28d9', dark: '#4c1d95', light: '#c4b5fd' } },
+    { mode: 'DARK', primary: { main: '#2563eb', light: '#93c5fd' } },
+    { mode: 'LIGHT' },
+  ];
+  const appearance = locator => locator.evaluate(element => {
+    element.getAnimations().forEach(animation => animation.finish());
+    const style = getComputedStyle(element);
+    return Object.fromEntries(['color', 'backgroundColor', 'borderColor', 'borderStyle', 'borderRadius',
+      'fontFamily', 'fontSize', 'fontWeight', 'minHeight', 'outline', 'boxShadow', 'opacity', 'cursor']
+      .map(key => [key, style[key]]));
+  });
+  const capture = async (field, button) => {
+    const states = [];
+    for (const theme of themes) {
+      await page.evaluate(async theme => (await import('/src/ui/theme.js')).applyTheme(theme), theme);
+      await page.mouse.move(0, 0);
+      await field.evaluate(element => { element.disabled = false; element.blur(); });
+      states.push(await appearance(field));
+      await field.focus();
+      states.push(await appearance(field));
+      await field.evaluate(element => { element.disabled = true; });
+      states.push(await appearance(field));
+      await field.evaluate(element => { element.disabled = false; });
+      await button.evaluate(element => { element.disabled = false; element.blur(); });
+      states.push(await appearance(button));
+      await button.hover();
+      states.push(await appearance(button));
+      await page.mouse.move(0, 0);
+      await button.focus();
+      states.push(await appearance(button));
+      await button.evaluate(element => { element.disabled = true; });
+      states.push(await appearance(button));
+      await button.evaluate(element => { element.disabled = false; element.blur(); });
+    }
+    return states;
+  };
+  await mount(page, raw);
+  const runtime = await capture(page.locator('.mh-input-field'), page.locator('.mh-layout-button'));
+  await page.evaluate(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#pageLabelInput')).toBeVisible();
+  expect(await capture(page.locator('#pageLabelInput'), page.locator('#cancelBtn'))).toEqual(runtime);
+});
+
+test('JSON and property code editors follow the shared palette when the theme changes', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [{ type: 'button', label: 'Action', onclick: [] }];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await page.locator('#pageBuilder .builder-block[data-path="0"] > .builder-block-head').click();
+  const capture = async selector => {
+    const result = [];
+    for (const light of [false, true, false]) {
+      await page.evaluate(light => document.documentElement.classList.toggle('light-mode', light), light);
+      const editor = page.locator(selector).first();
+      await expect(editor).toHaveCSS('color', light ? 'rgb(24, 32, 45)' : 'rgb(244, 245, 247)');
+      result.push(await editor.evaluate(element => {
+        const style = getComputedStyle(element);
+        return { color: style.color, background: style.backgroundColor, fontSize: style.fontSize, border: style.borderColor };
+      }));
+    }
+    return result;
+  };
+  const properties = await capture('#propertyPanel .cm-editor');
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  expect(await capture('#jsonEditorHost .cm-editor')).toEqual(properties);
+});
+
 test('studio design controls use the same styles as runtime controls', async ({ page }) => {
   const raw = structuredClone(project);
   raw.pages[0].state = { count: 0, text: 'Hello', flag: true, choice: 'A' };
@@ -679,7 +786,7 @@ test('studio design controls use the same styles as runtime controls', async ({ 
   for (const [index, selector] of componentSelectors.entries()) {
     expect(await styles(`#pagePreview ${selector}`)).toEqual(runtimeComponents[index]);
   }
-  await page.evaluate(() => document.documentElement.classList.add('mh-light'));
+  await page.evaluate(() => document.documentElement.classList.add('light-mode'));
   await expect.poll(() => styles('#pagePreview [data-preview-path="0"] .mh-counter-controls')).toEqual(runtimeLightCounter);
   await expect.poll(() => styles('#pagePreview [data-preview-path="1"].mh-layout-button')).toEqual(runtimeLightButton);
 });
@@ -774,7 +881,7 @@ test('studio composes layouts on the surface and enforces matrix contents', asyn
   await expect(page.locator('#pagePreview [data-preview-path="0.0"]')).toContainText('Start');
   await page.locator('[data-breadcrumb-root]').click();
   await palette.getByRole('button', { name: 'Matrix', exact: true }).click();
-  await expect(palette.getByRole('button', { name: 'Row', exact: true })).toBeDisabled();
+  await expect(palette.getByRole('button', { name: 'Row', exact: true })).toBeEnabled();
   await expect(palette.getByRole('button', { name: 'Tile', exact: true })).toBeEnabled();
   await palette.getByRole('button', { name: 'Tile', exact: true }).click();
   await expect(page.locator('#pagePreview [data-preview-path="1.0"]')).toBeVisible();
@@ -795,6 +902,113 @@ test('studio composes layouts on the surface and enforces matrix contents', asyn
   expect(saved.pages[0].layout.map(item => item.type)).toEqual(['row', 'matrix']);
   expect(saved.pages[0].layout[0].children.map(item => item.type).sort()).toEqual(['button', 'text']);
   expect(saved.pages[0].layout[1].children.map(item => item.type)).toEqual(['matrixButton']);
+});
+
+test('Preview aligns with the fields and Title stays accessible in every layout context', async ({ page }) => {
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [
+    { type: 'matrix', columns: 2, children: [{ type: 'matrixButton', label: 'Action', onclick: [] }] },
+    { type: 'stack', children: [] },
+  ];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  const palette = page.getByRole('toolbar', { name: 'Insert components' });
+  const title = palette.getByRole('button', { name: 'Title', exact: true });
+  for (const width of [1280, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    if (width < 640) await page.getByRole('group', { name: 'Studio panels' }).getByRole('button', { name: 'Layout' }).click();
+    await expect(title).toBeInViewport();
+    await expect(palette.getByRole('button', { name: 'Divider', exact: true })).toBeInViewport();
+    const input = await page.locator('#pageIdInput').boundingBox();
+    const preview = await page.locator('.design-preview-button').boundingBox();
+    expect(Math.abs(input.y + input.height - preview.y - preview.height)).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('#pageBuilder .builder-block[data-path="0.0"] > .builder-block-head').click();
+  await expect(title).toBeEnabled();
+  await title.click();
+  await expect(page.locator('#pagePreview [data-preview-path="1"].mh-layout-title')).toHaveText('Title');
+  await page.locator('#propertyPanel input[data-prop="text"]').fill('Overview');
+  await expect(page.locator('#pagePreview [data-preview-path="1"]')).toHaveText('Overview');
+  await page.locator('#pageBuilder .builder-block[data-path="2"] > .builder-block-head').click();
+  await title.click();
+  await expect(page.locator('#pagePreview [data-preview-path="2.0"].mh-layout-title')).toHaveText('Title');
+  await page.locator('#saveBtn').click();
+  await expect.poll(() => page.evaluate(() => window.modalClosed)).toBe(true);
+  const saved = await page.evaluate(async () => (await import('/src/persistence.js')).readProject('test-room'));
+  expect(saved.pages[0].layout.map(item => item.type)).toEqual(['matrix', 'title', 'stack']);
+  expect(saved.pages[0].layout[1].text).toBe('Overview');
+  expect(saved.pages[0].layout[0].children.map(item => item.type)).toEqual(['matrixButton']);
+});
+
+test('palette drops use gaps and empty space with a precise insertion marker', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [
+    { type: 'title', text: 'First' },
+    { type: 'title', text: 'Last' },
+    { type: 'row', children: [
+      { type: 'title', text: 'Left' }, { type: 'title', text: 'Right' },
+    ] },
+    { type: 'matrix', columns: 2, children: [{ type: 'matrixButton', label: 'Tile', onclick: [] }] },
+  ];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  const source = page.locator('[data-insert-type="title"]');
+  const surface = page.locator('#pagePreview');
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  const drag = async (x, y) => {
+    await source.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await surface.dispatchEvent('dragover', { dataTransfer: transfer, clientX: x, clientY: y });
+  };
+  const drop = async (x, y) => {
+    await surface.dispatchEvent('drop', { dataTransfer: transfer, clientX: x, clientY: y });
+    await expect(page.locator('.design-drop-indicator')).toHaveCount(0);
+  };
+  await page.getByRole('button', { name: 'Zoom out', exact: true }).click();
+  await expect(page.getByLabel('Zoom level')).toHaveText('90%');
+  const first = await page.locator('#pagePreview [data-preview-path="0"]').boundingBox();
+  const last = await page.locator('#pagePreview [data-preview-path="1"]').boundingBox();
+  const x = first.x + first.width / 2;
+  const gap = (first.y + first.height + last.y) / 2;
+  await drag(x, gap);
+  const marker = page.locator('.design-drop-indicator');
+  await expect(marker).toHaveAttribute('data-label', 'Insert here');
+  expect(Math.abs((await marker.boundingBox()).y + 1 - gap)).toBeLessThan(2);
+  await page.screenshot({ path: 'test-results/studio-insertion-marker.png' });
+  await drop(x, gap);
+  await expect(page.locator('#pagePreview .design-content > .mh-layout-title')).toHaveText(['First', 'Title', 'Last']);
+
+  // The blank area below the page inserts at the end, without touching an object.
+  const matrix = await page.locator('#pagePreview [data-preview-path="4"]').boundingBox();
+  const blankY = matrix.y + matrix.height + 35;
+  await drag(x, blankY);
+  await expect(marker).toBeVisible();
+  await drop(x, blankY);
+  await expect(page.locator('#pagePreview [data-preview-path="5"].mh-layout-title')).toHaveText('Title');
+
+  // Horizontal gaps use a vertical marker and preserve the Row's children.
+  const left = await page.locator('#pagePreview [data-preview-path="3.0"]').boundingBox();
+  const right = await page.locator('#pagePreview [data-preview-path="3.1"]').boundingBox();
+  const gapX = (left.x + left.width + right.x) / 2;
+  const rowY = left.y + left.height / 2;
+  await drag(gapX, rowY);
+  expect((await marker.boundingBox()).width).toBe(2);
+  await drop(gapX, rowY);
+  await expect(page.locator('#pagePreview [data-preview-path="3"] > .mh-layout-title')).toHaveText(['Left', 'Title', 'Right']);
+
+  // An incompatible drop is rejected and leaves no stale marker after cancellation.
+  const tile = await page.locator('#pagePreview [data-preview-path="4.0"]').boundingBox();
+  await drag(tile.x + tile.width / 2, tile.y + tile.height / 2);
+  await expect(marker).toHaveCount(0);
+  await source.dispatchEvent('dragend');
+  await expect(page.locator('#pagePreview [data-preview-path="4"] > .mh-layout-title')).toHaveCount(0);
+
+  const heading = await page.locator('#pagePreview [data-preview-path="0"]').boundingBox();
+  await drag(heading.x + heading.width / 2, heading.y - 2);
+  await expect(marker).toBeVisible();
+  await source.dispatchEvent('dragend');
+  await expect(marker).toHaveCount(0);
 });
 
 test('undoing a designer insertion clears stale selection and supports redo', async ({ page }) => {

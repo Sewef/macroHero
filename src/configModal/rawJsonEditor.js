@@ -2,6 +2,7 @@ import { EditorView, minimalSetup } from "codemirror";
 import { json, jsonParseLinter } from "@codemirror/lang-json";
 import { linter, lintGutter } from "@codemirror/lint";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { macroHeroTheme } from "./codeEditorTheme.js";
 import { formatValidationErrors, validateConfigShape } from "../configValidation.js";
 
 let editor = null;
@@ -22,6 +23,8 @@ export function ensureRawJsonEditor() {
 
   const extensions = [
     minimalSetup,
+    oneDark,
+    macroHeroTheme,
     json(),
     lintGutter(),
     linter(jsonParseLinter()),
@@ -36,10 +39,6 @@ export function ensureRawJsonEditor() {
       renderStatus(text);
     }),
   ];
-
-  if (document.documentElement.classList.contains("mh-dark")) {
-    extensions.push(oneDark);
-  }
 
   editor = new EditorView({
     doc: textarea.value,

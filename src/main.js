@@ -9,32 +9,13 @@ import { flushPendingChanges } from "./storage.js";
 import { createDebugLogger } from "./debugMode.js";
 import { hookEngine } from "./engines/HookEngine.js";
 import { mountHeaderIcons } from './ui/headerIcons.js';
+import { applyTheme } from './ui/theme.js';
 
 // Debug logger
 const logger = createDebugLogger('main');
 
 // Track broadcast subscriptions for cleanup
 const broadcastUnsubs = [];
-
-/**
- * Apply OBR theme to the extension UI
- * Respects the user's theme preference and updates colors dynamically
- */
-function applyTheme(theme) {
-  const isLight = theme.mode === 'LIGHT';
-  const root = document.documentElement;
-  
-  logger.log(`Applied: ${isLight ? "light" : "dark"} theme`);
-  
-  // Toggle light mode class (handles all color variables via CSS)
-  root.classList.toggle('light-mode', isLight);
-  
-  // Apply custom theme primary colors if available
-  if (theme.primary) {
-    root.style.setProperty('--mh-accent', isLight ? (theme.primary.main || '#9966ff') : (theme.primary.light || '#c8adff'));
-    root.style.setProperty('--mh-accent-hover', isLight ? (theme.primary.light || '#bb99ff') : (theme.primary.main || '#bb99ff'));
-  }
-}
 
 async function openSettings() {
   const button = document.getElementById('configBtn');

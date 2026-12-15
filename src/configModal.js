@@ -26,6 +26,7 @@ import {
 } from "./configModal/utils.js";
 import { formatValidationErrors, validateConfigShape } from "./configValidation.js";
 import { navigateTabs } from './ui/tabNavigation.js';
+import { applyTheme } from './ui/theme.js';
 import { enhanceForm, setFieldError, clearFieldError } from './configModal/formFeedback.js';
 
 import { initDebugModeUI } from "./configModal/debugMode.js";
@@ -78,25 +79,7 @@ function _setDirty(next = true) {
 // ── Owlbear theme sync ───────────────────────────────────────────────────────
 
 function _applyOwlbearTheme(theme) {
-  const isLight = theme?.mode === 'LIGHT';
-  const root = document.documentElement;
-  const rawEditorHost = document.getElementById('jsonEditorHost');
-
-  root.classList.toggle('mh-light', isLight);
-  root.classList.toggle('mh-dark', !isLight);
-  rawEditorHost?.classList.toggle('jse-theme-dark', !isLight);
-
-  if (theme?.primary) {
-    const accent = isLight
-      ? (theme.primary.main || '#7c3aed')
-      : (theme.primary.light || theme.primary.main || '#c8adff');
-    const accentDim = isLight
-      ? (theme.primary.dark || theme.primary.main || '#6d28d9')
-      : (theme.primary.main || theme.primary.light || '#a78bfa');
-
-    root.style.setProperty('--accent', accent);
-    root.style.setProperty('--accent-dim', accentDim);
-  }
+  const isLight = applyTheme(theme);
 
   logger.log(`Applied Owlbear ${isLight ? 'light' : 'dark'} theme`);
 }

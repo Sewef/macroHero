@@ -46,11 +46,19 @@ see [storage.md](storage.md) for its layout, migration and save semantics.
 
 ## Styles
 
-`src/style.css` imports theme, scrollbar, layout, controls and content modules
-from `src/styles`. Shared shells, field labels and action states use common classes. Stack
-variants are selected by CSS parent context rather than controller flags. Only
-configuration-dependent values (colors, columns, sizes) remain as CSS custom
+`src/style.css` imports foundation, layout, controls and content modules
+from `src/styles`. Both entry points import `foundation.css`: the same theme,
+scrollbars, native fields, labels, actions, focus and disabled states. Studio uses
+the canonical `--mh-*` palette and `light-mode` class, including its code editors.
+`ui/theme.js` applies Owlbear accents consistently and clears stale custom colors.
+Only configuration-dependent values (colors, columns, sizes) remain as CSS custom
 properties in templates; tooltip positions depend on the viewport.
+
+Row, Stack and Matrix geometry lives in `layout.css`. Stack only arranges its
+children vertically, with an optional border; it does not change field labels,
+value typography or counter structure. Existing stacks therefore use the same
+label-above-control presentation as standalone fields. Matrix remains a grid of
+action buttons.
 
 `tokens.css` supplies the type scale, spacing and interaction sizes to both the
 runtime and Studio. Runtime pages retain compact spacing: rows share the available
@@ -73,7 +81,13 @@ project changes and saved changes. Valid variable/event drafts are applied when
 navigating away or saving the project; invalid drafts keep the affected field open.
 Studio's explorer exposes the object hierarchy of each page. The central design
 surface selects and moves objects, and the component palette inserts them into
-the selected layout or beside the selected object. Rows, stacks and matrices
+the selected layout or beside the selected object. If a matrix is selected,
+ordinary components are inserted beside it in the nearest compatible parent.
+Palette groups wrap so Content tools remain visible in narrow workspaces.
+Drag insertion follows the nearest gap or edge, with a line showing the exact
+position; container interiors accept children and their edges insert siblings.
+The marker follows canvas zoom and is cleared on drop, cancellation or exit.
+Rows, stacks and matrices
 remain explicit containers; matrices accept only matrix buttons. The canvas can
 be zoomed without changing the saved layout. Its controls are read-only and it
 does not evaluate computed expressions. The expanded preview renders the actual

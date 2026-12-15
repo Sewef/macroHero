@@ -1,13 +1,15 @@
 @import './tokens.css';
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-sans);
   font-weight: 400;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  color: #f4f5f7;
+  color: var(--mh-text);
+  color-scheme: dark;
 
   --mh-bg: rgba(10, 12, 16, 0.86);
   --mh-surface: rgba(18, 21, 27, 0.94);
@@ -21,7 +23,18 @@
   --mh-text-label: #8f9aab;
   --mh-accent: #c8adff;
   --mh-accent-hover: #d7c4ff;
+  --mh-accent-bg: color-mix(in srgb, var(--mh-accent) 14%, transparent);
   --mh-error: #ff7373;
+  --mh-success: #5edb8a;
+  --mh-warning: #ffbf69;
+  --mh-blue: #66a8ff;
+  --mh-cyan: #22d3ee;
+  --mh-teal: #2dd4bf;
+  --mh-indigo: #818cf8;
+  --mh-pink: #f472b6;
+  --mh-purple: #c084fc;
+  --mh-orange: #fb923c;
+  --mh-gray: #6b7280;
 
   --font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 
@@ -34,6 +47,7 @@
 }
 
 :root.light-mode {
+  color-scheme: light;
   --mh-bg: rgba(245, 247, 250, 0.96);
   --mh-surface: rgba(255, 255, 255, 0.96);
   --mh-panel: rgba(20, 30, 45, 0.045);

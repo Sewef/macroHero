@@ -1,6 +1,5 @@
 /* Runtime styles: theme, page layout, controls and rich content. */
-@import './styles/theme.css';
-@import './styles/scrollbars.css';
+@import './styles/foundation.css';
 @import './styles/layout.css';
 @import './styles/controls.css';
 @import './styles/content.css';

@@ -7,6 +7,7 @@ import { javascript, esLint } from "@codemirror/lang-javascript";
 import { json, jsonParseLinter } from "@codemirror/lang-json";
 import { linter, lintGutter } from "@codemirror/lint";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { macroHeroTheme } from "./codeEditorTheme.js";
 
 const editorViews = new WeakMap();
 let jsLintSourcePromise = null;
@@ -422,103 +423,6 @@ const EVENT_PROPERTY_COMPLETIONS = Object.entries(EVENT_PROPERTY_DOCS).map(([lab
   }),
 }));
 
-const macroHeroTheme = EditorView.theme({
-  "&": {
-    backgroundColor: "var(--control)",
-    color: "var(--text)",
-    border: "1px solid var(--border2)",
-    borderRadius: "var(--radius-sm)",
-    fontSize: "var(--font-sm)",
-  },
-  "&.cm-focused": {
-    outline: "none",
-    borderColor: "var(--accent)",
-    boxShadow: "var(--focus-ring)",
-  },
-  ".cm-scroller": {
-    fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace',
-    lineHeight: "1.45",
-  },
-  ".cm-content": {
-    minHeight: "var(--cm-min-height, 120px)",
-    padding: "8px 0",
-  },
-  ".cm-line": {
-    padding: "0 10px",
-  },
-  ".cm-gutters": {
-    backgroundColor: "color-mix(in srgb, var(--control) 82%, black)",
-    color: "var(--text3)",
-    borderRight: "1px solid var(--border)",
-  },
-  ".cm-activeLine": {
-    backgroundColor: "rgba(126, 163, 255, 0.09)",
-  },
-  ".cm-activeLineGutter": {
-    backgroundColor: "rgba(126, 163, 255, 0.11)",
-    color: "var(--text)",
-  },
-  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
-    backgroundColor: "rgba(126, 163, 255, 0.35)",
-  },
-  ".cm-tooltip": {
-    backgroundColor: "var(--surface2)",
-    border: "1px solid var(--border2)",
-    borderRadius: "var(--radius-sm)",
-    color: "var(--text)",
-    boxShadow: "var(--shadow-md)",
-  },
-  ".cm-tooltip-autocomplete > ul": {
-    maxWidth: "min(520px, 72vw)",
-  },
-  ".cm-completionInfo": {
-    maxWidth: "420px",
-  },
-  ".mh-completion-doc": {
-    padding: "10px 12px",
-    fontFamily: "var(--font-sans, system-ui, sans-serif)",
-    fontSize: "var(--font-xs)",
-    lineHeight: "1.45",
-  },
-  ".mh-completion-signature": {
-    display: "block",
-    marginBottom: "7px",
-    color: "var(--accent2)",
-    fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace',
-    whiteSpace: "pre-wrap",
-  },
-  ".mh-completion-description": {
-    margin: "0 0 8px",
-  },
-  ".mh-completion-parameters": {
-    display: "grid",
-    gridTemplateColumns: "max-content 1fr",
-    gap: "4px 10px",
-    margin: "8px 0",
-  },
-  ".mh-completion-parameters dt": {
-    color: "var(--accent2)",
-    fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace',
-  },
-  ".mh-completion-parameters dd": {
-    margin: "0",
-    color: "var(--text2)",
-  },
-  ".mh-completion-example, .mh-completion-note": {
-    margin: "8px 0 0",
-    color: "var(--text2)",
-  },
-  ".mh-completion-example code": {
-    color: "var(--success, #7dd3a7)",
-    fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace',
-  },
-  ".cm-diagnostic": {
-    padding: "3px 6px",
-  },
-  ".cm-diagnosticText": {
-    fontSize: "var(--font-xs)",
-  },
-}, { dark: true });
 
 export function enhanceCodeEditors(root = document, options = {}) {
   const textareas = root.matches?.("textarea[data-editor-lang]")

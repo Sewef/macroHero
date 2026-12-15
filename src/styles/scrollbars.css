@@ -1,6 +1,6 @@
 :root {
-  --scrollbar-thumb: color-mix(in srgb, var(--mh-text-secondary, var(--text2)) 36%, transparent);
-  --scrollbar-thumb-active: color-mix(in srgb, var(--mh-text-secondary, var(--text2)) 62%, transparent);
+  --scrollbar-thumb: color-mix(in srgb, var(--mh-text-secondary) 36%, transparent);
+  --scrollbar-thumb-active: color-mix(in srgb, var(--mh-text-secondary) 62%, transparent);
 }
 
 * {

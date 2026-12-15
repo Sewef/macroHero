@@ -877,7 +877,7 @@ export function renderPagePanel(pageIndex) {
       event.dataTransfer.effectAllowed = 'copy';
       event.dataTransfer.setData('text/plain', button.dataset.insertType);
     };
-    button.ondragend = () => { _designDrag = null; };
+    button.ondragend = () => { _designDrag = null; _clearDesignDropTargets(document.getElementById('pagePreview')); };
   });
   container.querySelectorAll('[data-design-action]').forEach(button => {
     button.onclick = () => _runDesignAction(pageIndex, button.dataset.designAction);
@@ -1165,13 +1165,21 @@ function _renderBuilderBreadcrumb(pageIndex) {
   if (locate) locate.onclick = () => _focusElementPath(pageIndex, path);
 }
 
-function _designInsertionTarget(pageIndex) {
+function _designInsertionTarget(pageIndex, type) {
   const layout = _config.pages[pageIndex].layout;
   const path = _selection.kind === 'element' ? _selection.path : null;
   const item = path ? _getNodeAt(layout, path) : null;
-  if (item && _isContainer(item)) return { parentPath: path, index: (_getChildren(item) || []).length };
-  return path && item ? { parentPath: path.slice(0, -1), index: path[path.length - 1] + 1 }
-    : { parentPath: [], index: layout.length };
+  let target = item && _isContainer(item)
+    ? { parentPath: path, index: (_getChildren(item) || []).length }
+    : path && item ? { parentPath: path.slice(0, -1), index: path[path.length - 1] + 1 }
+      : { parentPath: [], index: layout.length };
+  while (true) {
+    const parent = target.parentPath.length ? _getNodeAt(layout, target.parentPath) : null;
+    if (_canPlaceInParent({ type }, parent)) return target;
+    if (!target.parentPath.length) return null;
+    const containerPath = target.parentPath;
+    target = { parentPath: containerPath.slice(0, -1), index: containerPath.at(-1) + 1 };
+  }
 }
 
 function _updateDesignControls(pageIndex) {
@@ -1179,10 +1187,8 @@ function _updateDesignControls(pageIndex) {
   if (!layout) return;
   const path = _selection.kind === 'element' ? _selection.path : null;
   const item = path ? _getNodeAt(layout, path) : null;
-  const target = _designInsertionTarget(pageIndex);
-  const parent = target.parentPath.length ? _getNodeAt(layout, target.parentPath) : null;
   document.querySelectorAll('[data-insert-type]').forEach(button => {
-    button.disabled = !_canPlaceInParent({ type: button.dataset.insertType }, parent);
+    button.disabled = !_designInsertionTarget(pageIndex, button.dataset.insertType);
   });
   const siblings = path ? _getChildArray(layout, path) : null;
   document.querySelectorAll('[data-design-action]').forEach(button => {
@@ -1195,8 +1201,8 @@ function _updateDesignControls(pageIndex) {
 }
 
 function _insertDesignElement(pageIndex, type) {
-  const target = _designInsertionTarget(pageIndex);
-  _placeDesignElement(pageIndex, type, target.parentPath, target.index);
+  const target = _designInsertionTarget(pageIndex, type);
+  if (target) _placeDesignElement(pageIndex, type, target.parentPath, target.index);
 }
 
 function _placeDesignElement(pageIndex, type, parentPath, index) {
@@ -1297,9 +1303,21 @@ function _designElementFromEvent(preview, event) {
 }
 
 function _clearDesignDropTargets(preview) {
+  preview?.querySelector('.design-drop-indicator')?.remove();
   preview?.classList.remove('design-drop-target');
   preview?.querySelector('.runtime-design-host')?.shadowRoot?.querySelectorAll('.design-drop-target')
     .forEach(element => element.classList.remove('design-drop-target'));
+}
+
+function _showDesignDropTarget(preview, target) {
+  target.element?.classList.add('design-drop-target');
+  const indicator = document.createElement('div');
+  indicator.className = 'design-drop-indicator';
+  indicator.setAttribute('aria-hidden', 'true');
+  indicator.dataset.label = `${_designDrag.type ? 'Insert' : 'Move'} ${target.empty ? 'into ' + target.name : 'here'}`;
+  Object.assign(indicator.style, target.marker);
+  preview.appendChild(indicator);
+  return indicator;
 }
 
 function _attachPreviewActions(preview, pageIndex, shadow) {
@@ -1356,7 +1374,10 @@ function _attachPreviewActions(preview, pageIndex, shadow) {
     if (!target) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = _designDrag.type ? 'copy' : 'move';
-    target.element?.classList.add('design-drop-target');
+    _showDesignDropTarget(preview, target);
+  };
+  preview.ondragleave = event => {
+    if (!preview.contains(event.relatedTarget) && !shadow.contains(event.relatedTarget)) _clearDesignDropTargets(preview);
   };
   preview.ondrop = event => {
     const target = _designDropTarget(preview, pageIndex, event);
@@ -1373,26 +1394,75 @@ function _designDropTarget(preview, pageIndex, event) {
   if (!_designDrag || (_designDrag.path && _designDrag.pageIndex !== pageIndex)) return null;
   const layout = _config.pages[pageIndex]?.layout;
   if (!layout) return null;
+  const shadow = preview.querySelector('.runtime-design-host')?.shadowRoot;
+  const content = shadow?.querySelector('.design-content');
+  if (!content) return null;
   const element = _designElementFromEvent(preview, event);
   const path = element ? _pathFromDataset(element.dataset.previewPath) : null;
   const item = path ? _getNodeAt(layout, path) : null;
   let parentPath = [];
-  let index = layout.length;
-  if (item && _isContainer(item)) {
-    parentPath = path;
-    index = (_getChildren(item) || []).length;
-  } else if (item) {
-    parentPath = path.slice(0, -1);
-    const parent = parentPath.length ? _getNodeAt(layout, parentPath) : null;
-    const rect = element.getBoundingClientRect();
-    const horizontal = ['row', 'matrix'].includes(String(parent?.type || '').toLowerCase());
-    const after = horizontal ? event.clientX >= rect.left + rect.width / 2 : event.clientY >= rect.top + rect.height / 2;
-    index = path[path.length - 1] + (after ? 1 : 0);
+  let index;
+  // Container edges insert beside it; its interior inserts among its children.
+  for (let depth = 1; path && depth <= path.length; depth += 1) {
+    const candidatePath = path.slice(0, depth);
+    const candidate = _getNodeAt(layout, candidatePath);
+    if (!_isContainer(candidate)) continue;
+    const node = shadow.querySelector(`[data-preview-path="${candidatePath.join('.')}"]`);
+    if (!node || !candidate.children?.length) continue;
+    const owner = depth > 1 ? _getNodeAt(layout, candidatePath.slice(0, -1)) : null;
+    const horizontal = ['row', 'matrix'].includes(owner?.type);
+    const rect = node.getBoundingClientRect();
+    const start = horizontal ? rect.left : rect.top;
+    const end = horizontal ? rect.right : rect.bottom;
+    const coordinate = horizontal ? event.clientX : event.clientY;
+    const edge = Math.min(8, (end - start) * 0.2);
+    if (coordinate < start + edge || coordinate > end - edge) {
+      parentPath = candidatePath.slice(0, -1);
+      index = candidatePath.at(-1) + (coordinate > end - edge ? 1 : 0);
+      break;
+    }
   }
+  if (index === undefined && item) parentPath = _isContainer(item) ? path : path.slice(0, -1);
   const parent = parentPath.length ? _getNodeAt(layout, parentPath) : null;
+  const container = parentPath.length ? shadow.querySelector(`[data-preview-path="${parentPath.join('.')}"]`) : content;
+  if (!container) return null;
+  const children = [...container.children].filter(child => child.hasAttribute('data-preview-path'));
+  const horizontal = ['row', 'matrix'].includes(parent?.type);
+  const matrix = parent?.type === 'matrix';
+  const bounds = children.map(child => child.getBoundingClientRect());
+  if (index === undefined) {
+    // Find the closest child, including when the pointer is in a gap or blank space.
+    let nearest = 0;
+    let distance = Infinity;
+    bounds.forEach((rect, childIndex) => {
+      const dx = Math.max(rect.left - event.clientX, 0, event.clientX - rect.right);
+      const dy = Math.max(rect.top - event.clientY, 0, event.clientY - rect.bottom);
+      const candidate = dx * dx + dy * dy;
+      if (candidate < distance) { distance = candidate; nearest = childIndex; }
+    });
+    const rect = bounds[nearest];
+    const after = rect && (matrix && event.clientY < rect.top ? false
+      : matrix && event.clientY > rect.bottom ? true
+        : horizontal ? event.clientX >= rect.left + rect.width / 2 : event.clientY >= rect.top + rect.height / 2);
+    index = rect ? nearest + (after ? 1 : 0) : 0;
+  }
   const valid = _designDrag.type ? _canPlaceInParent({ type: _designDrag.type }, parent)
     : _canDropAt(pageIndex, _designDrag.path, parentPath, index);
-  return valid ? { element, parentPath, index } : null;
+  if (!valid) return null;
+  const rect = container.getBoundingClientRect();
+  const previous = bounds[index - 1];
+  const next = bounds[index];
+  let marker;
+  if (horizontal && bounds.length) {
+    const sameLine = previous && next && Math.abs(previous.top - next.top) < 2;
+    const x = sameLine ? (previous.right + next.left) / 2 : next ? next.left : previous.right;
+    const anchor = next || previous;
+    marker = { left: `${x - 1}px`, top: `${anchor.top}px`, width: '2px', height: `${anchor.height}px` };
+  } else {
+    const y = previous && next ? (previous.bottom + next.top) / 2 : next ? next.top : previous ? previous.bottom : rect.top + 16;
+    marker = { left: `${rect.left + 4}px`, top: `${y - 1}px`, width: `${Math.max(4, rect.width - 8)}px`, height: '2px' };
+  }
+  return { element: parent ? container : null, parentPath, index, marker, empty: !children.length, name: parent?.type || 'page' };
 }
 
 function _openPreviewOverlay(pageIndex) {
@@ -1416,9 +1486,9 @@ function _openPreviewOverlay(pageIndex) {
   frame.addEventListener('load', () => frame.contentWindow.postMessage({
     type: 'macrohero.preview', config: deepClone(_config), pageIndex,
     theme: {
-      light: document.documentElement.classList.contains('mh-light'),
-      accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
-      accentHover: getComputedStyle(document.documentElement).getPropertyValue('--accent-dim').trim(),
+      light: document.documentElement.classList.contains('light-mode'),
+      accent: getComputedStyle(document.documentElement).getPropertyValue('--mh-accent').trim(),
+      accentHover: getComputedStyle(document.documentElement).getPropertyValue('--mh-accent-hover').trim(),
     },
   }, window.location.origin), { once: true });
   overlay.querySelector('.close-modal').focus();
@@ -1561,8 +1631,7 @@ function _attachBuilderDragDrop(container, pageIndex) {
       const target = _designDropTarget(preview, pageIndex, { target: hitTarget, clientX: event.clientX, clientY: event.clientY });
       _clearActiveDropIndicator(container);
       if (!target) { _dropTarget = null; return; }
-      const indicator = target.element || preview;
-      indicator.classList.add('design-drop-target');
+      const indicator = _showDesignDropTarget(preview, target);
       _dropTarget = { ...target, indicator, surface: true };
       return;
     }

@@ -1,4 +1,4 @@
-/* Shared shell, native fields and labels. */
+/* Component shells and control-specific geometry. Native fields use forms.css. */
 .mh-control {
   min-width: 0;
   background: transparent;
@@ -8,31 +8,6 @@
 }
 .mh-control:hover, .mh-control:focus-within { background: var(--mh-panel); }
 
-.mh-field-input {
-  width: 100%;
-  min-width: 0;
-  height: var(--control-height);
-  padding: 0 var(--spacing-sm);
-  color: var(--mh-text);
-  background: var(--mh-control);
-  border: 1px solid var(--mh-border);
-  border-radius: var(--radius-sm);
-  outline: none;
-  font: inherit;
-}
-.mh-field-input:focus { border-color: var(--mh-accent); box-shadow: var(--focus-ring); }
-.mh-input-field::placeholder { color: color-mix(in srgb, var(--mh-text-secondary) 65%, transparent); }
-
-.mh-field-label {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--mh-text-label);
-  font-size: var(--font-xs);
-  font-weight: 700;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
 :is(.mh-layout-input, .mh-layout-dropdown) {
   display: flex;
   flex-direction: column;
@@ -89,40 +64,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* Ordinary actions and matrix actions share their interaction states. */
-.mh-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  min-height: var(--touch-height);
-  margin: 0;
-  padding: 2px var(--spacing-md);
-  overflow: hidden;
-  color: var(--matrix-button-color, var(--mh-text));
-  background: var(--matrix-button-background, color-mix(in srgb, var(--mh-accent) var(--action-fill, 6%), var(--mh-panel)));
-  border: 1px solid var(--action-border, var(--mh-border));
-  border-radius: var(--radius-md);
-  font: inherit;
-  font-size: var(--font-sm);
-  font-weight: 700;
-  line-height: 1.1;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  gap: var(--spacing-sm);
-  cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), filter var(--transition-fast);
-}
-.mh-action:hover:not(:disabled) {
-  background: var(--matrix-button-background, color-mix(in srgb, var(--mh-accent) var(--action-hover-fill, 14%), var(--mh-panel-hover)));
-  border-color: var(--mh-accent);
-  filter: brightness(var(--action-hover-brightness, 1.06));
-}
-.mh-action:active:not(:disabled) { filter: brightness(var(--action-active-brightness, 0.95)); }
-.mh-action:disabled { opacity: var(--action-disabled-opacity, 0.52); cursor: var(--action-disabled-cursor, not-allowed); }
 
 /* Counter controls follow source order: minus, field, plus. */
 .mh-layout-counter {
@@ -223,24 +164,6 @@
 .mh-toggle-input:checked + .mh-toggle-slider::before { transform: translateX(16px); background: var(--mh-text); }
 .mh-toggle-input:focus-visible + .mh-toggle-slider { box-shadow: var(--focus-ring); }
 
-/* Matrices retain only their grid and visual overrides. */
-.mh-layout-matrix {
-  display: grid;
-  grid-template-columns: repeat(var(--matrix-columns, 4), minmax(0, 1fr));
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  margin: var(--spacing-xs) 0;
-  align-content: start;
-  grid-auto-rows: minmax(var(--touch-height), auto);
-  gap: var(--spacing-xs);
-}
-.mh-layout-matrix.mh-bordered {
-  padding: var(--spacing-xs);
-  background: var(--mh-panel);
-  border: 1px solid color-mix(in srgb, var(--mh-accent) 42%, var(--mh-border));
-  border-radius: var(--radius-md);
-}
 .mh-matrix-button {
   --action-fill: 10%;
   --action-border: var(--mh-border);
@@ -283,7 +206,6 @@
 .mh-action[data-variant="danger"] { --mh-accent: var(--mh-error); --action-fill: 12%; --action-border: color-mix(in srgb, var(--mh-error) 55%, var(--mh-border)); }
 .mh-action[data-state="loading"] { cursor: progress; opacity: 0.85; }
 .mh-action[data-state="error"] { border-color: var(--mh-error); }
-.mh-field-input:disabled { opacity: 0.65; cursor: not-allowed; border-style: dashed; }
 .mh-choice:has(input:disabled) { opacity: 0.65; cursor: not-allowed; }
 .mh-field-error { color: var(--mh-error); font-size: var(--font-xs); overflow-wrap: anywhere; }
 .mh-control[data-status="error"] { border-color: color-mix(in srgb, var(--mh-error) 60%, transparent); }
