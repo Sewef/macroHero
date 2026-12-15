@@ -6,8 +6,6 @@ import { createTokenMetadataWatchDescriptor } from "../../events/metadataWatchDe
 const logger = createDebugLogger("tokenMetadata");
 
 
-const OWL_TRACKERS_METADATA_KEY = "com.owl-trackers/trackers";
-
 /**
  * Describe a hook that fires whenever one metadata entry changes on a token.
  * HookEngine owns the subscription; calling this helper has no side effects.
@@ -27,7 +25,7 @@ export function onMetadataChange(tokenId, metadataKey) {
  * @param {string} tokenId - Token ID
  * @returns {Promise<Object>} Full metadata object
  */
-export async function getTokenMetadata(tokenId) {
+export async function getMetadata(tokenId) {
   try {
     const items = await OBR.scene.items.getItems([tokenId]);
     if (!items || items.length === 0) {
@@ -47,8 +45,8 @@ export async function getTokenMetadata(tokenId) {
  * @param {string} key - The metadata key
  * @returns {Promise<any>} The metadata value
  */
-export async function getTokenMetadataValue(tokenId, key) {
-  const metadata = await getTokenMetadata(tokenId);
+export async function getMetadataValue(tokenId, key) {
+  const metadata = await getMetadata(tokenId);
   if (!metadata) {
     return null;
   }
@@ -62,7 +60,7 @@ export async function getTokenMetadataValue(tokenId, key) {
  * @param {any} value - The value to set
  * @returns {Promise<void>}
  */
-export async function setTokenMetadata(tokenId, key, value) {
+export async function setMetadataValue(tokenId, key, value) {
   await OBR.scene.items.updateItems(
     [tokenId],
     (items) => {
@@ -80,7 +78,7 @@ export async function setTokenMetadata(tokenId, key, value) {
  * @param {Object} updates - Object with key-value pairs to update
  * @returns {Promise<void>}
  */
-export async function updateTokenMetadata(tokenId, updates) {
+export async function updateMetadata(tokenId, updates) {
   try {
     // Get current item to merge metadata
     const items = await OBR.scene.items.getItems([tokenId]);
@@ -117,13 +115,13 @@ export async function updateTokenMetadata(tokenId, updates) {
  * @param {Object} value - Object to merge (for nested updates)
  * @returns {Promise<void>}
  */
-export async function mergeTokenMetadata(tokenId, key, value) {
-  const current = await getTokenMetadataValue(tokenId, key);
+export async function mergeMetadataValue(tokenId, key, value) {
+  const current = await getMetadataValue(tokenId, key);
   const merged = {
     ...current,
     ...value
   };
-  await setTokenMetadata(tokenId, key, merged);
+  await setMetadataValue(tokenId, key, merged);
 }
 
 /**
@@ -132,7 +130,7 @@ export async function mergeTokenMetadata(tokenId, key, value) {
  * @param {string} key - The metadata key to delete
  * @returns {Promise<void>}
  */
-export async function deleteTokenMetadata(tokenId, key) {
+export async function deleteMetadataValue(tokenId, key) {
   await OBR.scene.items.updateItems(
     [tokenId],
     (items) => {
@@ -151,8 +149,8 @@ export async function deleteTokenMetadata(tokenId, key) {
  * @param {string} itemName - Name of the item to find (e.g., tracker name)
  * @returns {Promise<any|null>} The item value or null if not found
  */
-export async function getValue(tokenId, metadataKey, itemName) {
-  const items = await getTokenMetadataValue(tokenId, metadataKey);
+export async function getMetadataItemValue(tokenId, metadataKey, itemName) {
+  const items = await getMetadataValue(tokenId, metadataKey);
   if (!Array.isArray(items)) return null;
   const item = items.find(i => i.name === itemName);
   return item ? item.value : null;
@@ -166,9 +164,9 @@ export async function getValue(tokenId, metadataKey, itemName) {
  * @param {any} value - The new value
  * @returns {Promise<void>}
  */
-export async function setValue(tokenId, metadataKey, itemName, value) {
+export async function setMetadataItemValue(tokenId, metadataKey, itemName, value) {
   try {
-    const items = await getTokenMetadataValue(tokenId, metadataKey);
+    const items = await getMetadataValue(tokenId, metadataKey);
     logger.log(`Current items for ${itemName}:`, items);
     
     if (!Array.isArray(items)) {
@@ -188,7 +186,7 @@ export async function setValue(tokenId, metadataKey, itemName, value) {
     const updateObj = { [metadataKey]: items };
     logger.log(`Updating with:`, updateObj);
     
-    await updateTokenMetadata(tokenId, updateObj);
+    await updateMetadata(tokenId, updateObj);
     logger.log(`Update complete for ${itemName}`);
   } catch (error) {
     logger.error(`Error setting ${itemName}:`, error);
@@ -203,14 +201,14 @@ export async function setValue(tokenId, metadataKey, itemName, value) {
  * @param {number} delta - Amount to add (can be negative)
  * @returns {Promise<void>}
  */
-export async function addValue(tokenId, metadataKey, itemName, delta) {
-  const currentValue = await getValue(tokenId, metadataKey, itemName);
+export async function addMetadataItemValue(tokenId, metadataKey, itemName, delta) {
+  const currentValue = await getMetadataItemValue(tokenId, metadataKey, itemName);
   if (currentValue === null) {
     logger.warn(`Item "${itemName}" not found in ${metadataKey} on token ${tokenId}`);
     return;
   }
   const newValue = currentValue + delta;
-  await setValue(tokenId, metadataKey, itemName, newValue);
+  await setMetadataItemValue(tokenId, metadataKey, itemName, newValue);
 }
 
 /**
@@ -220,29 +218,29 @@ export async function addValue(tokenId, metadataKey, itemName, delta) {
  * @param {string} propertyName - Name of the property (e.g., "health", "armor class")
  * @returns {Promise<any|null>} Property value or null if not found
  */
-export async function getFlatValue(tokenId, metadataKey, propertyName) {
+export async function getMetadataProperty(tokenId, metadataKey, propertyName) {
   try {
     const items = await OBR.scene.items.getItems([tokenId]);
     if (!items || items.length === 0) {
-      logger.warn(`[tokenMetadata.getFlatValue] Token ${tokenId} not found`);
+      logger.warn(`[tokenMetadata.getMetadataProperty] Token ${tokenId} not found`);
       return null;
     }
     
     const metadata = items[0].metadata?.[metadataKey];
     if (!metadata) {
-      logger.warn(`[tokenMetadata.getFlatValue] No metadata found at key "${metadataKey}" on token ${tokenId}`);
+      logger.warn(`[tokenMetadata.getMetadataProperty] No metadata found at key "${metadataKey}" on token ${tokenId}`);
       return null;
     }
     
     const value = metadata[propertyName];
     if (value === undefined || value === null) {
-      logger.warn(`[tokenMetadata.getFlatValue] Property "${propertyName}" not found in "${metadataKey}" on token ${tokenId}`);
+      logger.warn(`[tokenMetadata.getMetadataProperty] Property "${propertyName}" not found in "${metadataKey}" on token ${tokenId}`);
       return null;
     }
     
     return value;
   } catch (error) {
-    logger.error(`[tokenMetadata.getFlatValue] Failed to get property "${propertyName}" from token ${tokenId}:`, error.message);
+    logger.error(`[tokenMetadata.getMetadataProperty] Failed to get property "${propertyName}" from token ${tokenId}:`, error.message);
     return null;
   }
 }
@@ -255,7 +253,7 @@ export async function getFlatValue(tokenId, metadataKey, propertyName) {
  * @param {any} value - Value to set
  * @returns {Promise<boolean>} True if successful
  */
-export async function setFlatValue(tokenId, metadataKey, propertyName, value) {
+export async function setMetadataProperty(tokenId, metadataKey, propertyName, value) {
   try {
     await OBR.scene.items.updateItems([tokenId], (items) => {
       items.forEach(item => {
@@ -279,39 +277,39 @@ export async function setFlatValue(tokenId, metadataKey, propertyName, value) {
  * @param {string} metadataKey - The metadata key
  * @returns {Promise<Object|null>} Object with all properties or null if not found
  */
-export async function getFlatMetadata(tokenId, metadataKey) {
+export async function getMetadataObject(tokenId, metadataKey) {
   try {
     const items = await OBR.scene.items.getItems([tokenId]);
     if (!items || items.length === 0) {
-      logger.warn(`[tokenMetadata.getFlatMetadata] Token ${tokenId} not found`);
+      logger.warn(`[tokenMetadata.getMetadataObject] Token ${tokenId} not found`);
       return null;
     }
     
     const metadata = items[0].metadata?.[metadataKey];
     if (!metadata) {
-      logger.warn(`[tokenMetadata.getFlatMetadata] No metadata found at key "${metadataKey}" on token ${tokenId}`);
+      logger.warn(`[tokenMetadata.getMetadataObject] No metadata found at key "${metadataKey}" on token ${tokenId}`);
       return null;
     }
     return metadata;
   } catch (error) {
-    logger.error(`[tokenMetadata.getFlatMetadata] Failed to get metadata from token ${tokenId}:`, error.message);
+    logger.error(`[tokenMetadata.getMetadataObject] Failed to get metadata from token ${tokenId}:`, error.message);
     return null;
   }
 }
 
 export default {
   onMetadataChange,
-  getTokenMetadata,
-  getTokenMetadataValue,
-  setTokenMetadata,
-  updateTokenMetadata,
-  mergeTokenMetadata,
-  deleteTokenMetadata,
-  getValue,
-  setValue,
-  addValue,
-  getFlatValue,
-  setFlatValue,
-  getFlatMetadata
+  getMetadata,
+  getMetadataValue,
+  setMetadataValue,
+  updateMetadata,
+  mergeMetadataValue,
+  deleteMetadataValue,
+  getMetadataItemValue,
+  setMetadataItemValue,
+  addMetadataItemValue,
+  getMetadataProperty,
+  setMetadataProperty,
+  getMetadataObject
 };
 

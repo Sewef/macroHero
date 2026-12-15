@@ -1,9 +1,8 @@
 ﻿import { 
-  getValue as getMetadataValue,
-  setValue as setMetadataValue,
-  addValue as addMetadataValue,
-  getTokenMetadataValue,
-  setTokenMetadata
+  getMetadataItemValue,
+  setMetadataItemValue,
+  getMetadataValue,
+  setMetadataValue
 } from "../token/tokenMetadata.js";
 import { createDebugLogger } from "../../debugMode.js";
 import { createTokenMetadataWatchDescriptor } from "../../events/metadataWatchDescriptor.js";
@@ -66,7 +65,7 @@ export function onChange(tokenId, trackerName) {
  */
 export async function getValue(tokenId, trackerName) {
   try {
-    const value = await getMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY, trackerName);
+    const value = await getMetadataItemValue(tokenId, OWLTRACKERS_METADATA_KEY, trackerName);
     if (value === null) {
       logger.warn(`[OwlTrackers] Tracker "${trackerName}" not found on token ${tokenId}`);
     }
@@ -85,7 +84,7 @@ export async function getValue(tokenId, trackerName) {
  */
 export async function getMax(tokenId, trackerName) {
   try {
-    const trackers = await getTokenMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY);
+    const trackers = await getMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY);
     if (!Array.isArray(trackers)) {
       logger.warn(`[OwlTrackers] No trackers found on token ${tokenId}`);
       return null;
@@ -112,7 +111,7 @@ export async function getMax(tokenId, trackerName) {
  * @returns {Promise<void>}
  */
 export async function setValue(tokenId, trackerName, value) {
-  return await setMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY, trackerName, value);
+  return await setMetadataItemValue(tokenId, OWLTRACKERS_METADATA_KEY, trackerName, value);
 }
 
 /**
@@ -185,7 +184,7 @@ export async function addTracker(tokenId, trackerConfig) {
     }
     
     // Get existing trackers
-    let trackers = await getTokenMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY);
+    let trackers = await getMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY);
     if (!Array.isArray(trackers)) {
       trackers = [];
     }
@@ -224,7 +223,7 @@ export async function addTracker(tokenId, trackerConfig) {
     trackers.push(newTracker);
     
     // Update token metadata
-    await setTokenMetadata(tokenId, OWLTRACKERS_METADATA_KEY, trackers);
+    await setMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY, trackers);
     
     logger.log(`Added ${variant} tracker "${name || 'unnamed'}" with ID ${trackerId} to token ${tokenId}`);
     return trackerId;
@@ -243,7 +242,7 @@ export async function addTracker(tokenId, trackerConfig) {
  */
 export async function removeTracker(tokenId, trackerIdentifier) {
   try {
-    const trackers = await getTokenMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY);
+    const trackers = await getMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY);
     
     if (!Array.isArray(trackers)) {
       logger.warn(`No trackers found on token ${tokenId}`);
@@ -262,7 +261,7 @@ export async function removeTracker(tokenId, trackerIdentifier) {
     }
     
     // Update token metadata
-    await setTokenMetadata(tokenId, OWLTRACKERS_METADATA_KEY, updatedTrackers);
+    await setMetadataValue(tokenId, OWLTRACKERS_METADATA_KEY, updatedTrackers);
     
     logger.log(`Removed tracker "${trackerIdentifier}" from token ${tokenId}`);
     return true;

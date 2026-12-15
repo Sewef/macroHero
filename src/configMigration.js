@@ -211,7 +211,6 @@ export function repairConfigV3VariableCalls(config) {
 }
 
 const HOOK_API_RENAMES = [
-  [/\bTokenMetadata\.onChange(?=\s*\()/g, "Token.onMetadataChange"],
   [/\bSceneMetadata\.onChange(?=\s*\()/g, "Scene.onMetadataChange"],
   [/\bRoomMetadata\.onChange(?=\s*\()/g, "Room.onMetadataChange"],
   [/\bPlayerMetadata\.onChange(?=\s*\()/g, "Player.onMetadataChange"],

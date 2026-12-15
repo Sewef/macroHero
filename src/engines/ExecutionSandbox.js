@@ -213,14 +213,16 @@ class ExecutionSandbox {
       let executor = this.functionCache.get(cacheKey);
       
       if (!executor) {
+        // Keep integration bindings outside user code so local declarations
+        // and destructured method names can safely shadow them.
         // Create new executor and cache it
         executor = new Function(
           'context',
           `
+            const { ${integrationKeys} } = context.integrations;
+            const { ${mathKeys} } = context.math;
+            const { Page, Global, Pages, Event } = context.scopes;
             return (async () => {
-              const { ${integrationKeys} } = context.integrations;
-              const { ${mathKeys} } = context.math;
-              const { Page, Global, Pages, Event } = context.scopes;
               ${script}
             })();
           `

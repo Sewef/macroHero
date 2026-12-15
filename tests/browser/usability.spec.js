@@ -763,6 +763,7 @@ test('studio design controls use the same styles as runtime controls', async ({ 
   ];
   await mount(page, raw);
   const styles = selector => page.locator(selector).evaluate(element => {
+    element.getAnimations().forEach(animation => animation.finish());
     const style = getComputedStyle(element);
     return { color: style.color, background: style.backgroundColor, fontSize: style.fontSize,
       borderRadius: style.borderRadius, borderColor: style.borderColor };

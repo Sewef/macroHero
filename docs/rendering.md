@@ -4,6 +4,9 @@ JSON v3, state/computed declarations, commands and integrations remain the data
 model. Runtime Lit templates render into the regular DOM without wrapper elements.
 The Studio design surface isolates the same components and styles in Shadow DOM.
 
+Token metadata scripts use the shared `Token` namespace; see
+[Token metadata](token-metadata.md) for the API and automatic migration behavior.
+
 ## Rendering and lifecycle
 
 - `src/ui.js` mounts navigation and the active page, using keyed `repeat` lists.

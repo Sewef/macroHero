@@ -13,7 +13,7 @@ import * as DicePlus from "./DicePlus.js";
 import * as PrettySordid from "./PrettySordid.js";
 import * as playerMetadata from "../player/playerMetadata.js";
 import * as sceneMetadata from "../scene/sceneMetadata.js";
-import * as tokenMetadata from "../token/tokenMetadata.js";
+import tokenMetadata from "../token/tokenMetadata.js";
 import * as roomMetadata from "../roomMetadata.js";
 import * as Broadcast from "./Broadcast.js";
 import * as tokenAttachments from "../token/tokenAttachments.js";
@@ -221,7 +221,6 @@ class IntegrationsManager {
       // Metadata modules
       playerMetadata,
       sceneMetadata,
-      tokenMetadata,
       roomMetadata,
       Broadcast: {
         onMessage: channel => Broadcast.onMessage(channel),
@@ -229,7 +228,7 @@ class IntegrationsManager {
       tokenAttachments,
       // Token — namespaced helpers (getters, creators, setters)
       Token: {
-        onMetadataChange: (tokenId, metadataKey) => tokenMetadata.onMetadataChange(tokenId, metadataKey),
+        ...tokenMetadata,
         // Getters
         getSelected:    this.wrapAsync(() => tokenHelpers.getSelectedTokenId()),
         getSelectedAll: this.wrapAsync(() => tokenHelpers.getSelectedTokensIds()),

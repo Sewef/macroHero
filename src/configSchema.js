@@ -1,4 +1,5 @@
 import { deepClone } from "./utils.js";
+import { migrateTokenMetadataApis } from './tokenMetadataMigration.js';
 import { migrateConfigV2ToV3, migrateMatrixSettings, repairConfigV3HookApis, repairConfigV3VariableCalls } from "./configMigration.js";
 
 export const CONFIG_SCHEMA_VERSION = 3;
@@ -291,6 +292,10 @@ export function normalizeConfig(rawConfig) {
   const matrixMigration = migrateMatrixSettings(cfg);
   if (matrixMigration.migrated) migrated = true;
   messages.push(...matrixMigration.messages);
+
+  const metadataApiMigration = migrateTokenMetadataApis(cfg);
+  if (metadataApiMigration.migrated) migrated = true;
+  messages.push(...metadataApiMigration.messages);
 
   const hookApiRepair = repairConfigV3HookApis(cfg);
   if (hookApiRepair.migrated) migrated = true;
