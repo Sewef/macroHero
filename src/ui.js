@@ -13,6 +13,7 @@ import { resolveAllPageVariables, resolveVariables } from './expressionEvaluator
 import { disposeTooltips } from './ui/tooltips.js';
 import { navigateTabs } from './ui/tabNavigation.js';
 import { createDebugLogger } from './debugMode.js';
+import { bindMacroHeroRuntime } from './commands/integrations/MacroHero.js';
 
 const logger = createDebugLogger('ui');
 let config = null;
@@ -22,6 +23,56 @@ let services = null;
 let renderScheduled = false;
 const scrollPositions = new Map();
 let refreshing = false;
+let sessionTitle;
+const sessionPageTitles = new Map();
+let unbindMacroHero;
+
+function pageTitle(page) {
+  return sessionPageTitles.get(page.id) ?? page.title ?? page.label ?? `Page ${config.pages.indexOf(page) + 1}`;
+}
+
+function sheetTitle() { return sessionTitle ?? (config.global?.title || 'Macro Hero'); }
+
+function renderSheetTitle() {
+  const title = document.querySelector('.mh-title');
+  if (title) title.textContent = sheetTitle();
+}
+
+function requirePage(pageId) {
+  const page = typeof pageId === 'string' && config.pages.find(page => page.id === pageId);
+  if (!page) throw new Error(`MacroHero: unknown page ID ${String(pageId)}`);
+  return page;
+}
+
+function requireTitle(title) {
+  if (typeof title !== 'string') throw new TypeError('MacroHero: title must be a string');
+  return title;
+}
+
+function bindSheetHelpers() {
+  unbindMacroHero = bindMacroHeroRuntime({
+    getPage: () => config.pages[currentPage]?.id ?? null,
+    getPages: () => config.pages.map(page => ({ id: page.id, title: pageTitle(page) })),
+    async setPage(pageId) {
+      const page = requirePage(pageId);
+      await selectPage(config.pages.indexOf(page));
+      return page.id;
+    },
+    getTitle: sheetTitle,
+    setTitle(title) {
+      sessionTitle = requireTitle(title);
+      renderSheetTitle();
+      return sessionTitle;
+    },
+    getPageTitle: pageId => pageTitle(requirePage(pageId)),
+    setPageTitle(pageId, title) {
+      const page = requirePage(pageId);
+      sessionPageTitles.set(page.id, requireTitle(title));
+      renderPageButtons();
+      return title;
+    },
+  });
+}
 
 async function broadcastConfigUpdated() {
   try {
@@ -71,6 +122,7 @@ export function initUI(cfg, { initialPage = 0 } = {}) {
   variableStore.setConfig(cfg);
   services = createServices();
   currentPage = cfg.pages?.length ? Math.min(Math.max(0, initialPage), cfg.pages.length - 1) : null;
+  bindSheetHelpers();
   renderConfigUI();
   document.getElementById('loadingOverlay')?.classList.add('hidden');
   document.getElementById('content')?.classList.remove('hidden');
@@ -80,9 +132,9 @@ function renderPageButtons() {
   const bar = document.getElementById('pageBar');
   render(html`${config.pages?.length ? repeat(config.pages, page => page.id, (page, index) => html`
     <button type="button" id=${`mh-tab-${page.id}`} class="tab ${index === currentPage ? 'active' : ''}" role="tab"
-      tabindex=${index === currentPage ? '0' : '-1'} aria-controls="content" title=${page.title ?? page.label ?? ''}
+      tabindex=${index === currentPage ? '0' : '-1'} aria-controls="content" title=${pageTitle(page)}
       aria-selected=${index === currentPage ? 'true' : 'false'} @click=${() => selectPage(index)}>
-      ${page.title ?? page.label ?? `Page ${index + 1}`}
+      ${pageTitle(page)}
     </button>`) : html`<i>No pages</i>`}`, bar);
   bar.setAttribute('role', 'tablist');
   bar.setAttribute('aria-label', 'Pages');
@@ -191,8 +243,7 @@ export function renderConfigUI() {
   queueMicrotask(() => {
     renderScheduled = false;
     if (!config) return;
-    const title = document.querySelector('.mh-title');
-    if (title) title.textContent = config.global?.title || 'Macro Hero';
+    renderSheetTitle();
     renderPageButtons();
     if (currentPage !== null && config.pages[currentPage]) renderPageContent(config.pages[currentPage]);
     else render(html`<div class="mh-empty-state"><h2>Your workspace is empty</h2>
@@ -206,6 +257,8 @@ export async function updateConfig(newConfig) {
   const selectedId = config?.pages?.[currentPage]?.id;
   rememberScroll();
   config = newConfig;
+  sessionTitle = undefined;
+  sessionPageTitles.clear();
   await restoreRuntimeState(config);
   variableStore.setConfig(config);
   services = createServices();
@@ -218,6 +271,10 @@ export async function updateConfig(newConfig) {
 }
 
 export function disposeUI() {
+  unbindMacroHero?.();
+  unbindMacroHero = null;
+  sessionTitle = undefined;
+  sessionPageTitles.clear();
   for (const id of ['content', 'pageBar']) {
     const container = document.getElementById(id);
     if (container) render(nothing, container);

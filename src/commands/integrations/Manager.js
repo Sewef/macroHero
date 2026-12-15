@@ -4,6 +4,7 @@
  */
 
 import LocalIntegration from "./Local.js";
+import { MacroHero } from './MacroHero.js';
 import * as ConditionMarkers from "./ConditionMarkers.js";
 import * as OwlTrackers from "./OwlTrackers.js";
 import * as StatBubbles from "./StatBubbles.js";
@@ -89,6 +90,7 @@ class IntegrationsManager {
   getContext() {
     const self = this;
     return {
+      MacroHero,
       // Google Sheets integration (read-only - API keys don't support writes)
       GoogleSheets: {
         getValue: this.wrapAsync(async (sheetId, sheetName, range) => {

@@ -66,6 +66,7 @@ const SCRIPT_HELPER_COMPLETIONS = [
 ];
 
 const SCRIPT_NAMESPACE_DOCS = {
+  MacroHero: "Navigates the local sheet and changes its titles for the current session.",
   GoogleSheets: "Reads cells and ranges from a configured Google Sheet.",
   Local: "Reads and writes values stored locally by MacroHero.",
   ConditionMarkers: "Reads and manages condition markers attached to tokens.",
@@ -89,6 +90,13 @@ const SCRIPT_NAMESPACE_DOCS = {
 };
 
 const SCRIPT_METHOD_DOCS = {
+  "MacroHero.getPage": "Returns the active page ID, or null when the sheet has no pages.",
+  "MacroHero.getPages": "Returns a fresh list of { id, title } objects for the sheet's pages.",
+  "MacroHero.setPage": "Opens a page by its stable ID and waits for its visible values to resolve.",
+  "MacroHero.getTitle": "Returns the currently displayed sheet title.",
+  "MacroHero.setTitle": "Changes the sheet header for this session without saving the project.",
+  "MacroHero.getPageTitle": "Returns the currently displayed title of a page by ID.",
+  "MacroHero.setPageTitle": "Changes a page tab title for this session without changing its ID or saving the project.",
   "GoogleSheets.getValue": "Returns one value from a sheet range.",
   "GoogleSheets.getValues": "Returns values for several sheet ranges.",
   "GoogleSheets.getRange": "Returns the complete data for a sheet range.",
@@ -235,6 +243,15 @@ const SCRIPT_METHOD_DOCS = {
 };
 
 const SCRIPT_NAMESPACE_SIGNATURES = {
+  MacroHero: {
+    getPage: [],
+    getPages: [],
+    setPage: ["pageId"],
+    getTitle: [],
+    setTitle: ["title"],
+    getPageTitle: ["pageId"],
+    setPageTitle: ["pageId", "title"],
+  },
   GoogleSheets: {
     getValue: ["sheetId", "sheetName", "range"],
     getValues: ["sheetId", "sheetName", "ranges"],
@@ -730,7 +747,8 @@ function createScriptCompletionSource(variables = []) {
 }
 
 function methodCompletion(namespace, label, args) {
-  const synchronous = namespace === 'Math' || label === 'subscribeMetadataChanges';
+  const synchronous = namespace === 'Math' || label === 'subscribeMetadataChanges'
+    || (namespace === 'MacroHero' && label !== 'setPage');
   const isWatchMethod = [
     "onChange",
     "onMetadataChange",
@@ -753,6 +771,7 @@ function methodCompletion(namespace, label, args) {
       parameters: args.map(arg => [arg, parameterDescription(arg)]),
       example: isWatchMethod ? watchMethodExample(namespace, label) : "",
       note: namespace === 'Math' ? 'Uses mathjs semantics; call mathematical helpers through Math.'
+        : namespace === 'MacroHero' ? 'Local session only. Titles do not modify the saved project. Await setPage to wait for navigation.'
         : label === 'subscribeMetadataChanges' ? 'Returns an unsubscribe function. Call it when the subscription is no longer needed.'
         : isWatchMethod
         ? "Use this descriptor in a page event Watch field; it does not subscribe when called from a command."
@@ -817,6 +836,8 @@ function parameterDescription(name) {
     active: "Whether the feature should be active.",
     callback: "Function called when scene metadata changes.",
     permission: "Owlbear permission to check for the local player.",
+    pageId: "Stable page ID from the project, as returned by MacroHero.getPages().",
+    title: "Displayed title. An empty string is allowed.",
     decimals: "Optional number of decimal places.",
     exponent: "Exponent applied to the supplied value.",
     values: "Values or a collection accepted by mathjs.",

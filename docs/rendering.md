@@ -59,6 +59,17 @@ see [storage.md](storage.md) for its layout, migration and save semantics.
 
 ## Styles
 
+Component `color` and matrix-button `borderColor` accept CSS colors or the same
+`${...}` expressions as text. For example, `"color": "${Page.hp > 0 ? '#22c55e' : '#ef4444'}"`
+or `"color": "${Page.tint}"` uses local state/computed values; `Global` and `Pages`
+are supported too. Referenced variables resolve and update the styles reactively.
+Async expressions use the shared evaluator and ignore stale results. Refreshes
+keep the last result until the new one arrives. Empty or invalid CSS colors,
+and the initial pending result, fall back to the component's inherited/default
+color; evaluation errors also report the failing expression.
+Studio's color text fields accept these expressions alongside the color picker.
+The design surface keeps expressions unevaluated; expanded preview runs them.
+
 `src/style.css` imports foundation, layout, controls and content modules
 from `src/styles`. Both entry points import `foundation.css`: the same theme,
 scrollbars, native fields, labels, actions, focus and disabled states. Studio uses

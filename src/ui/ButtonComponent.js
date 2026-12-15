@@ -15,10 +15,12 @@ export class ButtonComponent extends UIComponent {
     const actionable = item.onclick?.length || item.onrightclick?.length;
     const icon = item.icon;
     const iconIsUrl = icon && (icon.startsWith('http') || icon.includes('.'));
+    const color = this.color();
+    const borderColor = matrix ? this.color(item.borderColor ?? '') : undefined;
     const styles = matrix ? {
-      '--matrix-button-color': item.color ? contrastColor(item.color) : undefined,
-      '--matrix-button-background': item.color,
-      '--matrix-button-outline': item.borderColor || item.color,
+      '--matrix-button-color': color ? contrastColor(color) : undefined,
+      '--matrix-button-background': color,
+      '--matrix-button-outline': borderColor || color,
     } : {};
     return html`<button type="button"
       class=${matrix ? `mh-action mh-matrix-button ${this.presentation.rectangle ? 'mh-matrix-button--rect' : ''}` : 'mh-action mh-layout-button'}

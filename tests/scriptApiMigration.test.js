@@ -6,6 +6,17 @@ const project = page => ({ schemaVersion: 3, global: { state: {}, computed: {} }
   id: 'sheet', label: 'Sheet', state: {}, computed: {}, layout: [], ...page,
 }] });
 
+test('color expressions migrate script namespaces while literal CSS colors remain unchanged', () => {
+  const config = normalizeConfig(project({ layout: [{ type: 'matrix', color: '#c8adff', children: [
+    { type: 'matrixButton', color: '${playerMetadata.getPlayerName() === "Ada" ? "red" : "blue"}',
+      borderColor: '${roomMetadata.getRoomMetadata("border")}' },
+  ] }] }));
+  const matrix = config.pages[0].layout[0];
+  assert.equal(matrix.color, '#c8adff');
+  assert.equal(matrix.children[0].color, '${Player.getName() === "Ada" ? "red" : "blue"}');
+  assert.equal(matrix.children[0].borderColor, '${Room.getMetadataValue("border")}');
+});
+
 test('Player, Scene, Room and attachment modules migrate to their public namespaces', () => {
   const config = normalizeConfig(project({
     computed: { player: 'await playerMetadata.getAllPlayerMetadata()',

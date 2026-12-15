@@ -105,7 +105,7 @@ export function scriptReferencesIdentifier(source, name) {
 export function componentDependencies(item, pageKey) {
   const dependencies = new Set();
   for (const name of [item.var, item.optionsVar]) if (name) dependencies.add(`${pageKey}.${name}`);
-  for (const field of ['label', 'text', 'content']) {
+  for (const field of ['label', 'text', 'content', 'color', 'borderColor']) {
     for (const dependency of displayDependencies(item[field], pageKey)) dependencies.add(dependency);
   }
   return dependencies;

@@ -243,7 +243,7 @@ export function migrateScriptApis(config) {
     if (source !== migrated) owner[key] = migrated.split('\n');
   };
   const layout = (items, label) => (items || []).forEach(item => {
-    for (const key of ['label', 'text', 'content', 'tooltip', 'placeholder']) {
+    for (const key of ['label', 'text', 'content', 'tooltip', 'placeholder', 'color', 'borderColor']) {
       if (typeof item[key] === 'string') item[key] = template(item[key], `${label} ${key}`);
     }
     for (const key of ['onclick', 'onrightclick', 'onupdate']) commands(item, key, label);

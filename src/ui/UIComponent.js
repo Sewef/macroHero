@@ -32,7 +32,13 @@ export class UIComponent {
   render() { throw new Error('render() must be implemented by subclass'); }
 
   styles(extra = {}) {
-    return styleMap({ '--mh-accent': this.item.color, ...extra });
+    return styleMap({ '--mh-accent': this.color(), ...extra });
+  }
+
+  color(raw = this.item.color) {
+    const value = this.text(raw ?? '').trim();
+    // Omit empty or invalid results so the inherited/default color wins.
+    return value && CSS.supports('color', value) ? value : undefined;
   }
 
   text(raw = this.item.label ?? this.item.text ?? this.item.content ?? '') {

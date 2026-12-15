@@ -173,7 +173,7 @@ test('Studio completion exposes canonical namespace methods and mathjs constants
     (await import('/src/configModal/codeEditors.js')).enhanceCodeEditors(textarea);
   });
   const editor = page.locator('.cm-content');
-  for (const [namespace, method] of [['Player', 'getMetadataValue'], ['Room', 'updateMetadata'], ['Scene', 'subscribeMetadataChanges'], ['Token', 'getAttachments'], ['Math', 'round'], ['Math', 'pi']]) {
+  for (const [namespace, method] of [['MacroHero', 'setPage'], ['MacroHero', 'setTitle'], ['MacroHero', 'setPageTitle'], ['MacroHero', 'getPages'], ['Player', 'getMetadataValue'], ['Room', 'updateMetadata'], ['Scene', 'subscribeMetadataChanges'], ['Token', 'getAttachments'], ['Math', 'round'], ['Math', 'pi']]) {
     await editor.fill(`${namespace}.${method.slice(0, 3)}`);
     await editor.press('Control+End');
     await editor.press('Control+Space');

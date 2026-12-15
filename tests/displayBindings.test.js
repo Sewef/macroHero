@@ -37,3 +37,8 @@ test('component subscriptions include values and dynamic option sources but excl
   ] }, 'sheet');
   assert.deepEqual(dependencies, new Set(['sheet.hp', 'sheet.options', 'Global.name']));
 });
+
+test('component subscriptions include scoped color and border expressions', () => {
+  assert.deepEqual(componentDependencies({ color: '${Page.tint}', borderColor: '${Global.border || Pages.theme.accent}' }, 'sheet'),
+    new Set(['sheet.tint', 'Global.border', 'theme.accent']));
+});

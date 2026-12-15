@@ -2251,7 +2251,8 @@ function _attachInspectorColorInputs(element) {
     addTrackedListener(code, 'input', () => {
       const value = code.value.trim();
       const pickerValue = _normalizeColorForPicker(value);
-      code.classList.toggle('invalid', Boolean(value) && !CSS.supports('color', value));
+      const dynamic = splitDisplayText(value).some(part => part.expression !== undefined);
+      code.classList.toggle('invalid', Boolean(value) && !dynamic && !CSS.supports('color', value));
       if (pickerValue) picker.value = pickerValue;
       if (value) element[prop] = value;
       else delete element[prop];
@@ -2337,8 +2338,9 @@ function _colorInput(label, prop, value) {
     </div>
     <div class="inspector-color-row">
       <input type="color" data-color-picker="${_attr(prop)}" value="${_attr(pickerValue)}" aria-label="Pick ${_attr(label)}" ${enabled ? '' : 'disabled'} />
-      <input type="text" id="inspector-${_attr(prop)}-code" data-color-code="${_attr(prop)}" value="${_attr(value || pickerValue)}" placeholder="#C8ADFF" aria-label="${_attr(label)} HTML code" ${enabled ? '' : 'disabled'} />
+      <input type="text" id="inspector-${_attr(prop)}-code" data-color-code="${_attr(prop)}" value="${_attr(value || pickerValue)}" placeholder="#C8ADFF or \${Page.color}" aria-label="${_attr(label)} HTML code" ${enabled ? '' : 'disabled'} />
     </div>
+    <small class="form-hint">CSS color or expression, e.g. \${Page.color}.</small>
   </div>`;
 }
 
@@ -2832,7 +2834,7 @@ function _variableUsages(owner, name) {
         const source = Array.isArray(item[prop]) ? item[prop].join('\n') : String(item[prop] || '');
         if (referenced(source, pageIndex)) fields.push(prop);
       });
-      ['label', 'text', 'content', 'tooltip', 'placeholder'].forEach(prop => {
+      ['label', 'text', 'content', 'tooltip', 'placeholder', 'color', 'borderColor'].forEach(prop => {
         if (referenced(item[prop], pageIndex, true)) fields.push(prop);
       });
       if (fields.length) {
@@ -2914,7 +2916,7 @@ function _renameVariableReferences(owner, previousName, nextName) {
         if (Array.isArray(item[prop])) item[prop] = item[prop].map(value => replaceForPage(value, pageIndex));
         else if (typeof item[prop] === 'string') item[prop] = replaceForPage(item[prop], pageIndex);
       });
-      ['label', 'text', 'content', 'tooltip', 'placeholder'].forEach(prop => {
+      ['label', 'text', 'content', 'tooltip', 'placeholder', 'color', 'borderColor'].forEach(prop => {
         if (typeof item[prop] === 'string') item[prop] = replaceForPage(item[prop], pageIndex);
       });
     });
@@ -3133,7 +3135,7 @@ function _collectPagesReferenceIssues(pageIds) {
     _walkLayout(page.layout, (item, path) => {
       const issueScope = { scope: 'page', pageIndex, path };
       ['onclick', 'onrightclick', 'onupdate'].forEach(field => inspectCommands(item?.[field], issueScope));
-      ['label', 'text', 'content', 'tooltip'].forEach(field => inspectInterpolations(item?.[field], issueScope));
+      ['label', 'text', 'content', 'tooltip', 'color', 'borderColor'].forEach(field => inspectInterpolations(item?.[field], issueScope));
     });
   });
   return issues;

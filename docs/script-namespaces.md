@@ -53,6 +53,36 @@ function. It is separate from the page-event descriptor `Scene.onMetadataChange`
 updates use the SDK's `scene.items` API. `Scene.getId` preserves the old helper's
 behavior: it returns the `id` property in scene metadata, when that property exists.
 
+## MacroHero
+
+`MacroHero` controls the sheet open in the current window. Changes are local to
+this session: they do not modify or save the project, or affect other players.
+Titles survive page navigation and value refreshes; opening/reloading the project
+or applying a new configuration restores its configured titles.
+
+```js
+MacroHero.getPages();                       // [{ id: 'stats', title: 'Stats' }, ...]
+MacroHero.getPage();                        // Active page ID, or null if no pages
+await MacroHero.setPage('stats');           // Open a page by ID
+MacroHero.setTitle('Xalithra — Combat');     // Header at the top of the sheet
+MacroHero.getTitle();
+MacroHero.setPageTitle('stats', 'Combat');   // Rename the tab, preserving its ID
+MacroHero.getPageTitle('stats');
+```
+
+Use the setters in action/event scripts. `setPage` returns a promise resolving to
+the selected ID once the page's visible variables finish resolving; the other
+methods are synchronous. Calling `setPage` with the active ID does nothing.
+Navigation preserves the usual page scroll positions and leaves `Page` bound to
+the page where the current script started; use `Pages.pageId` for other scopes.
+Getters return snapshots, not reactive variable bindings. `getPages()` returns
+fresh objects that can be inspected without modifying the project.
+
+Unknown IDs, non-string titles and calls without an active sheet throw errors.
+An empty title is valid. In a sheet with no pages, `getPages()` returns `[]` and
+the header title can still be changed. The helpers also control the independent
+runtime in the expanded Studio preview.
+
 ## Math
 
 `Math` is **mathjs only** in expressions, commands, display bindings and tooltips.
