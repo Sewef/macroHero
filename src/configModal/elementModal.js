@@ -95,7 +95,7 @@ function buildFields(type, el) {
     }
 
     case 'title': return `
-      <div class="input-group"><label>Text</label><input type="text" id="elem_text" value="${e.text || ''}" placeholder="Title text (e.g. '{sheetValue}')" /></div>
+      <div class="input-group"><label>Text</label><input type="text" id="elem_text" value="${e.text || ''}" placeholder="HP \${Page.hp} / \${Page.maxHp}" /></div>
       ${colorRow(e.color)}`;
 
     case 'text': return `

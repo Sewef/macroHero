@@ -1,7 +1,9 @@
 import { render, nothing } from 'lit';
-import { splitDisplayText } from './displayBindings.js';
+import { evaluateDisplayText } from './evaluateDisplayText.js';
 import { richContent } from './richContent.js';
-import { scriptMath } from '../scriptMath.js';
+import { createDebugLogger } from '../debugMode.js';
+
+const logger = createDebugLogger('tooltips');
 
 const bindings = new WeakMap();
 let tooltip;
@@ -28,18 +30,6 @@ function getTooltip() {
   return tooltip;
 }
 
-function evaluate(source, scopes) {
-  return splitDisplayText(source).map(part => {
-    if (part.text !== undefined) return part.text;
-    try {
-      const value = new Function('Page', 'Global', 'Pages', 'Math', `return (${part.expression})`)(
-        scopes.Page || {}, scopes.Global || {}, scopes.Pages || {}, scriptMath,
-      );
-      return value == null ? part.source : String(value);
-    } catch { return part.source; }
-  }).join('');
-}
-
 function position(event) {
   const gap = 10;
   if (!Number.isFinite(event.clientX)) {
@@ -60,12 +50,15 @@ export function bindTooltip(element, source, getScopes) {
     clearDescription();
     owner = element;
     const target = getTooltip();
-    let text = evaluate(source, getScopes());
-    if (text.includes('${')) {
-      await new Promise(resolve => setTimeout(resolve, 80));
-      if (current !== generation || owner !== element) return;
-      text = evaluate(source, getScopes());
+    target.hidden = true;
+    let text;
+    try {
+      text = await evaluateDisplayText(source, getScopes());
+    } catch (error) {
+      logger.error('Tooltip evaluation failed:', error);
+      text = 'Unavailable';
     }
+    if (current !== generation || owner !== element) return;
     render(richContent(source, text), target);
     target.hidden = false;
     if (event.type === 'focusin') {

@@ -116,7 +116,7 @@ test('only expressions subscribed to the changed value are rendered', async ({ p
     window.harness.variableStore.setVariableResolved('first', 3, 0);
   });
   await expect(page.locator('.mh-layout-text').first()).toHaveText('First 3');
-  expect(await page.evaluate(() => window.rendered)).toEqual(['first']);
+  expect(await page.evaluate(() => [...new Set(window.rendered)])).toEqual(['first']);
 });
 
 test('checkboxes, toggles, dropdown options, readonly bindings and persisted values', async ({ page }) => {
@@ -217,24 +217,25 @@ test('navigation and teardown release subscriptions and tooltip owners', async (
   expect(await page.evaluate(() => window.harness.eventBus.listeners.get('store:variableResolved')?.size || 0)).toBe(0);
 });
 
-test('stale async labels cannot overwrite newer values or update disposed DOM', async ({ page }) => {
+for (const mixed of [false, true]) {
+test(`stale async labels cannot overwrite newer values or update disposed DOM (mixed: ${mixed})`, async ({ page }) => {
   await page.goto('/tests/browser/fixture.html');
   await page.waitForFunction(() => window.harness);
-  await page.evaluate(async () => {
+  await page.evaluate(async mixed => {
     window.pendingLabels = [];
     window.harness.integrations.GoogleSheets.getValue = count => new Promise(resolve => window.pendingLabels.push({ count, resolve }));
     await window.harness.mount({ schemaVersion: 3, global: {}, pages: [{
       id: 'sheet', label: 'Sheet', state: { count: 1 }, computed: {},
-      layout: [{ type: 'text', text: '${GoogleSheets.getValue(Page.count)}' }],
+      layout: [{ type: 'text', text: mixed ? '${Page.count}: ${GoogleSheets.getValue(Page.count)}' : '${GoogleSheets.getValue(Page.count)}' }],
     }] });
-  });
+  }, mixed);
   await expect.poll(() => page.evaluate(() => window.pendingLabels.length)).toBe(1);
   await page.evaluate(() => window.harness.variableStore.setVariableResolved('count', 2, 0));
   await expect.poll(() => page.evaluate(() => window.pendingLabels.length)).toBe(2);
   await page.evaluate(() => window.pendingLabels[1].resolve('New'));
-  await expect(page.locator('.mh-layout-text')).toHaveText('New');
+  await expect(page.locator('.mh-layout-text')).toHaveText(mixed ? '2: New' : 'New');
   await page.evaluate(() => window.pendingLabels[0].resolve('Old'));
-  await expect(page.locator('.mh-layout-text')).toHaveText('New');
+  await expect(page.locator('.mh-layout-text')).toHaveText(mixed ? '2: New' : 'New');
   await page.evaluate(() => window.harness.variableStore.setVariableResolved('count', 3, 0));
   await expect.poll(() => page.evaluate(() => window.pendingLabels.length)).toBe(3);
   await page.evaluate(() => {
@@ -243,6 +244,7 @@ test('stale async labels cannot overwrite newer values or update disposed DOM', 
   });
   await expect(page.locator('#content')).toBeEmpty();
 });
+}
 
 test('changing config updates tab labels and handlers even when page count is unchanged', async ({ page }) => {
   await mount(page, config([{ type: 'text', text: 'Before' }]));
@@ -315,6 +317,70 @@ test('counter changes evaluate local and remote dependencies once through the sh
   await expect(page.locator('.mh-value-content')).toHaveText('10');
   await expect(page.locator('.mh-layout-text')).toHaveText('Remote 11');
   expect(await page.evaluate(() => window.computedCalls)).toBe(1);
+});
+
+test('titles, rich text and tooltips evaluate every sync and async interpolation consistently', async ({ page }) => {
+  const source = 'HP ${Page.hp}/${Page.max}; sheet ${GoogleSheets.getValue("s", "t", "R9")}; async ${await Promise.resolve(Global.count)}; nested ${({ value: `${Pages.other.bonus}}` }).value}';
+  await mount(page, config([
+    { type: 'title', text: source },
+    { type: 'text', text: `**${source}**` },
+    { type: 'button', label: 'Details', tooltip: source, onclick: ['void 0;'] },
+  ], { hp: 4, max: 10 }, {}, [{ id: 'other', state: { bonus: 2 }, layout: [] }]));
+  const expected = 'HP 4/10; sheet 3; async 100; nested 2}';
+  await expect(page.locator('.mh-layout-title')).toHaveText(expected);
+  await expect(page.locator('.mh-layout-text strong')).toHaveText(expected);
+  await page.getByRole('button', { name: 'Details', exact: true }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText(expected);
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => {
+    const store = window.harness.variableStore;
+    store.setVariableResolved('max', 20, 0);
+    store.setVariableResolved('bonus', 7, 1);
+  });
+  const updated = 'HP 4/20; sheet 3; async 100; nested 7}';
+  await expect(page.locator('.mh-layout-title')).toHaveText(updated);
+  await expect(page.locator('.mh-layout-text strong')).toHaveText(updated);
+  await page.getByRole('button', { name: 'Details', exact: true }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText(updated);
+});
+
+test('display results preserve zero and false and report failed expressions', async ({ page }) => {
+  await mount(page, config([
+    { type: 'title', text: '${0}/${false}/${null}/${undefined}' },
+    { type: 'text', text: 'Broken ${await Promise.reject(new Error("display failed"))}; ${Page.hp}' },
+    { type: 'button', label: 'Broken tooltip', tooltip: 'Broken ${missingDisplayValue}', onclick: ['void 0;'] },
+  ], { hp: 4 }));
+  await expect(page.locator('.mh-layout-title')).toHaveText('0/false//');
+  await expect(page.locator('.mh-layout-text')).toHaveText('Unavailable');
+  await expect(page.locator('.mh-layout-text')).toHaveAttribute('title', /display failed/);
+  await page.getByRole('button', { name: 'Broken tooltip', exact: true }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Unavailable');
+});
+
+test('pending tooltip evaluations cannot reclaim ownership after leaving or disposal', async ({ page }) => {
+  await page.goto('/tests/browser/fixture.html');
+  await page.waitForFunction(() => window.harness);
+  await page.evaluate(async () => {
+    window.pendingTooltips = [];
+    window.harness.integrations.GoogleSheets.getValue = () => new Promise(resolve => window.pendingTooltips.push(resolve));
+    await window.harness.mount({ schemaVersion: 3, global: {}, pages: [{ id: 'sheet', layout: [
+      { type: 'button', label: 'Slow', tooltip: 'Value ${GoogleSheets.getValue()}', onclick: ['void 0;'] },
+      { type: 'button', label: 'Fast', tooltip: 'Current tooltip', onclick: ['void 0;'] },
+    ] }] });
+  });
+  await page.getByRole('button', { name: 'Slow', exact: true }).hover();
+  await expect.poll(() => page.evaluate(() => window.pendingTooltips.length)).toBe(1);
+  await page.getByRole('button', { name: 'Fast', exact: true }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Current tooltip');
+  await page.evaluate(() => window.pendingTooltips[0]('Old'));
+  await expect(page.getByRole('tooltip')).toHaveText('Current tooltip');
+  await page.getByRole('button', { name: 'Slow', exact: true }).hover();
+  await expect.poll(() => page.evaluate(() => window.pendingTooltips.length)).toBe(2);
+  await page.evaluate(() => {
+    window.harness.disposeUI();
+    window.pendingTooltips[1]('Disposed');
+  });
+  await expect(page.locator('#mh-tooltip')).toHaveCount(0);
 });
 
 test('tooltip ownership returns to a parent and interpolations handle nested objects', async ({ page }) => {

@@ -4,13 +4,12 @@ import { repeat } from 'lit/directives/repeat.js';
 import OBR from '@owlbear-rodeo/sdk';
 import { variableStore } from './stores/VariableStore.js';
 import { ComponentRegistry } from './ui/ComponentRegistry.js';
-import { componentDependencies, displayDependencies, splitDisplayText } from './ui/displayBindings.js';
-import { scriptMath } from './scriptMath.js';
+import { componentDependencies, displayDependencies } from './ui/displayBindings.js';
+import { evaluateDisplayText } from './ui/evaluateDisplayText.js';
 import { getVariableNames, isComputed } from './variableScope.js';
 import { restoreRuntimeState } from './config.js';
 import { handleButtonClick } from './executor.js';
 import { resolveAllPageVariables, resolveVariables } from './expressionEvaluator.js';
-import { variableEngine } from './engines/VariableEngine.js';
 import { disposeTooltips } from './ui/tooltips.js';
 import { navigateTabs } from './ui/tabNavigation.js';
 import { createDebugLogger } from './debugMode.js';
@@ -44,19 +43,7 @@ function buildVariableScopes(page) {
 }
 
 function evaluateText(raw, page) {
-  const parts = splitDisplayText(raw);
-  const scopes = buildVariableScopes(page);
-  if (parts.length === 1 && parts[0].expression !== undefined) {
-    return variableEngine.evaluateExpression(parts[0].expression, { ...scopes.Global, ...scopes.Page }, scopes, { throwErrors: true })
-      .then(value => value == null ? '' : String(value));
-  }
-  return parts.map(part => {
-    if (part.text !== undefined) return part.text;
-    try {
-      const value = new Function('Page', 'Global', 'Pages', 'Math', `return (${part.expression})`)(scopes.Page, scopes.Global, scopes.Pages, scriptMath);
-      return value == null ? '' : String(value);
-    } catch { return part.source; }
-  }).join('');
+  return evaluateDisplayText(raw, buildVariableScopes(page));
 }
 
 function createServices() {

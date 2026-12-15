@@ -24,6 +24,14 @@ The remaining helper scopes and mathjs are documented in
   microtask. The executor has no DOM dependency or separate UI update channel.
 - `displayBindings.js` parses scoped interpolations with Acorn, including bracket
   access and nested expressions. Dynamic access subscribes to its required scope.
+- `evaluateDisplayText.js` evaluates every `${...}` through the variable engine,
+  for titles, labels, text blocks and tooltips alike. Mixed text and multiple
+  expressions support `Page`, `Global`, `Pages`, mathjs and integrations, including
+  `await`. Results retain source order and publish together after all expressions
+  finish. Null/undefined render as empty text; zero and false remain visible.
+  Evaluation errors show `Unavailable` and log the failing expression.
+  For example, `HP ${Page.hp} / ${Page.maxHp} — ${await Player.getName()}`
+  combines several values in a single title without extra quoting or backticks.
 - `stateBindings.js` handles reading, constrained writes and persistence for all
   fields. Local and remote dependents resolve through one cross-page graph.
   Counters write immediately and debounce their completion work.
