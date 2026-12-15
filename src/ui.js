@@ -5,6 +5,7 @@ import OBR from '@owlbear-rodeo/sdk';
 import { variableStore } from './stores/VariableStore.js';
 import { ComponentRegistry } from './ui/ComponentRegistry.js';
 import { componentDependencies, displayDependencies, splitDisplayText } from './ui/displayBindings.js';
+import { scriptMath } from './scriptMath.js';
 import { getVariableNames, isComputed } from './variableScope.js';
 import { restoreRuntimeState } from './config.js';
 import { handleButtonClick } from './executor.js';
@@ -52,7 +53,7 @@ function evaluateText(raw, page) {
   return parts.map(part => {
     if (part.text !== undefined) return part.text;
     try {
-      const value = new Function('Page', 'Global', 'Pages', `return (${part.expression})`)(scopes.Page, scopes.Global, scopes.Pages);
+      const value = new Function('Page', 'Global', 'Pages', 'Math', `return (${part.expression})`)(scopes.Page, scopes.Global, scopes.Pages, scriptMath);
       return value == null ? '' : String(value);
     } catch { return part.source; }
   }).join('');

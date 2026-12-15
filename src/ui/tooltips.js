@@ -1,6 +1,7 @@
 import { render, nothing } from 'lit';
 import { splitDisplayText } from './displayBindings.js';
 import { richContent } from './richContent.js';
+import { scriptMath } from '../scriptMath.js';
 
 const bindings = new WeakMap();
 let tooltip;
@@ -31,8 +32,8 @@ function evaluate(source, scopes) {
   return splitDisplayText(source).map(part => {
     if (part.text !== undefined) return part.text;
     try {
-      const value = new Function('Page', 'Global', 'Pages', `return (${part.expression})`)(
-        scopes.Page || {}, scopes.Global || {}, scopes.Pages || {},
+      const value = new Function('Page', 'Global', 'Pages', 'Math', `return (${part.expression})`)(
+        scopes.Page || {}, scopes.Global || {}, scopes.Pages || {}, scriptMath,
       );
       return value == null ? part.source : String(value);
     } catch { return part.source; }

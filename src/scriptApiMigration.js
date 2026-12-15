@@ -1,4 +1,5 @@
 import { parse, parseExpressionAt } from 'acorn';
+import { scriptMath } from './scriptMath.js';
 
 // Old names are kept here only to migrate saved project definitions.
 const TOKEN_METADATA_METHOD_RENAMES = Object.freeze({
@@ -19,17 +20,64 @@ const TOKEN_METADATA_METHOD_RENAMES = Object.freeze({
 });
 
 const OPTIONS = { ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, preserveParens: true };
-const LEGACY_NAMESPACES = new Set(['tokenMetadata', 'TokenMetadata']);
-const LEGACY_GLOBALS = new Set(Object.keys(TOKEN_METADATA_METHOD_RENAMES)
-  .filter(name => /^(get|set|update|merge|delete)TokenMetadata/.test(name)));
-const MAY_USE_LEGACY = /\b(?:tokenMetadata|TokenMetadata|(?:get|set|update|merge|delete)TokenMetadata(?:Value)?)\b/;
+const PLAYER_METHODS = {
+  getAllPlayerMetadata: 'getMetadata', getPlayerMetadata: 'getMetadataValue',
+  setPlayerMetadata: 'setMetadataValue', updatePlayerMetadata: 'updateMetadata',
+  mergePlayerMetadata: 'mergeMetadataValue', deletePlayerMetadata: 'deleteMetadataValue',
+  getPlayerId: 'getId', getPlayerName: 'getName', getPlayerRole: 'getRole', hasPlayerPermission: 'hasPermission',
+  onMetadataChange: 'onMetadataChange', onChange: 'onMetadataChange',
+};
+const SCENE_METHODS = {
+  getSceneMetadata: 'getMetadata', getSceneMetadataValue: 'getMetadataValue',
+  setSceneMetadata: 'setMetadataValue', updateSceneMetadata: 'updateMetadata',
+  mergeSceneMetadata: 'mergeMetadataValue', deleteSceneMetadata: 'deleteMetadataValue',
+  getSceneId: 'getId', getSceneTokens: 'getTokens', getSceneItem: 'getItem', updateSceneItem: 'updateItem',
+  onSceneMetadataChange: 'subscribeMetadataChanges', onMetadataChange: 'onMetadataChange', onChange: 'onMetadataChange',
+};
+const ROOM_METHODS = {
+  getAllRoomMetadata: 'getMetadata', getRoomMetadata: 'getMetadataValue',
+  setRoomMetadata: 'setMetadataValue', updateRoomMetadata: 'updateMetadata',
+  mergeRoomMetadata: 'mergeMetadataValue', deleteRoomMetadata: 'deleteMetadataValue',
+  onMetadataChange: 'onMetadataChange', onChange: 'onMetadataChange',
+};
+const ATTACHMENT_METHODS = {
+  getTokenAttachments: 'getAttachments', getAttachmentsByType: 'getAttachmentsByType',
+  getAttachmentsByName: 'getAttachmentsByName', getAttachmentsWithMetadata: 'getAttachmentsWithMetadata',
+  findAttachment: 'findAttachment', setAttachmentVisible: 'setAttachmentVisible', setAttachmentsVisible: 'setAttachmentsVisible',
+  getConditionMarkers: 'getConditionMarkerAttachments', getTrackers: 'getTrackerAttachments',
+  getTrackerValue: 'getTracker', getAllTrackerValues: 'getTrackerValues', getTokenLabel: 'getLabel',
+  getAttachmentsGroupedByType: 'getAttachmentsGroupedByType',
+};
+const LEGACY_APIS = {
+  tokenMetadata: { namespace: 'Token', methods: TOKEN_METADATA_METHOD_RENAMES },
+  TokenMetadata: { namespace: 'Token', methods: TOKEN_METADATA_METHOD_RENAMES },
+  playerMetadata: { namespace: 'Player', methods: PLAYER_METHODS },
+  PlayerMetadata: { namespace: 'Player', methods: PLAYER_METHODS },
+  sceneMetadata: { namespace: 'Scene', methods: SCENE_METHODS },
+  SceneMetadata: { namespace: 'Scene', methods: SCENE_METHODS },
+  roomMetadata: { namespace: 'Room', methods: ROOM_METHODS },
+  RoomMetadata: { namespace: 'Room', methods: ROOM_METHODS },
+  tokenAttachments: { namespace: 'Token', methods: ATTACHMENT_METHODS },
+};
+const LEGACY_GLOBALS = new Map();
+for (const { namespace, methods } of Object.values(LEGACY_APIS)) {
+  for (const [oldName, name] of Object.entries(methods)) {
+    if (!['onChange', 'onMetadataChange', 'getValue', 'setValue', 'addValue', 'getFlatValue', 'setFlatValue', 'getFlatMetadata'].includes(oldName)) {
+      LEGACY_GLOBALS.set(oldName, { namespace, name });
+    }
+  }
+}
+const MATH_GLOBALS = new Set(Object.keys(scriptMath));
+const MATH_RENAMES = { PI: 'pi', E: 'e', trunc: 'fix' };
+const mayUseLegacy = source => (source.match(/[A-Za-z_$][\w$]*/g) || [])
+  .some(name => Object.hasOwn(LEGACY_APIS, name) || LEGACY_GLOBALS.has(name) || MATH_GLOBALS.has(name) || name === 'Math');
 
 function children(node) {
   return Object.values(node).flatMap(value => Array.isArray(value)
     ? value.filter(child => child?.type) : value?.type ? [value] : []);
 }
 
-// Resolve lexical bindings before rewriting: local helpers and a local Token
+// Resolve lexical bindings before rewriting: local helpers and namespaces
 // must never be replaced with calls on the integration namespace.
 function lexicalScopes(ast) {
   const scopes = new WeakMap();
@@ -85,7 +133,7 @@ function isReference(node, parent, bindings) {
   return true;
 }
 
-function replacementsFor(ast) {
+function replacementsFor(ast, declaredNames) {
   const { scopes, bindings } = lexicalScopes(ast);
   const replacements = [];
   const references = new Set();
@@ -94,23 +142,35 @@ function replacementsFor(ast) {
   const visit = (node, parent = null, dynamic = false) => {
     dynamic ||= node.type === 'WithStatement';
     const scope = scopes.get(node);
-    if (!dynamic && node.type === 'MemberExpression' && node.object.type === 'Identifier' && LEGACY_NAMESPACES.has(node.object.name)
-      && !isBound(scope, node.object.name) && !isBound(scope, 'Token')) {
+    const mathReference = node.type === 'Identifier' && MATH_GLOBALS.has(node.name)
+      && (!declaredNames.has(node.name) || parent?.type === 'CallExpression' && parent.callee === node);
+    const api = node.type === 'MemberExpression' && node.object.type === 'Identifier' && Object.hasOwn(LEGACY_APIS, node.object.name)
+      ? LEGACY_APIS[node.object.name] : null;
+    if (!dynamic && api && !isBound(scope, node.object.name) && !isBound(scope, api.namespace)) {
       const oldName = node.computed ? node.property.type === 'Literal' ? node.property.value : null : node.property.name;
-      const name = Object.hasOwn(TOKEN_METADATA_METHOD_RENAMES, oldName) ? TOKEN_METADATA_METHOD_RENAMES[oldName] : null;
+      const name = Object.hasOwn(api.methods, oldName) ? api.methods[oldName] : null;
       const written = parent?.type === 'AssignmentExpression' && parent.left === node || parent?.type === 'UpdateExpression';
       if (name && !written) {
-        replace(node.object, 'Token');
+        replace(node.object, api.namespace);
         replace(node.property, node.computed ? JSON.stringify(name) : name);
         references.add(`${node.start}:${node.end}`);
       }
-    } else if (!dynamic && node.type === 'Identifier' && LEGACY_GLOBALS.has(node.name) && !isBound(scope, node.name) && !isBound(scope, 'Token')
-      && isReference(node, parent, bindings)) {
-      const call = `Token.${TOKEN_METADATA_METHOD_RENAMES[node.name]}`;
-      replace(node, parent?.type === 'Property' && parent.shorthand ? `${node.name}: ${call}` : call);
-      references.add(`${node.start}:${node.end}`);
+    } else if (!dynamic && node.type === 'MemberExpression' && node.object.type === 'Identifier'
+      && node.object.name === 'Math' && !isBound(scope, 'Math')) {
+      const name = node.computed ? node.property.type === 'Literal' ? node.property.value : null : node.property.name;
+      if (Object.hasOwn(MATH_RENAMES, name)) {
+        replace(node.property, node.computed ? JSON.stringify(MATH_RENAMES[name]) : MATH_RENAMES[name]);
+        references.add(`${node.start}:${node.end}`);
+      } else if (name && !Object.hasOwn(scriptMath, name)) legacyReferences.push(node);
+    } else if (!dynamic && node.type === 'Identifier' && !isBound(scope, node.name) && isReference(node, parent, bindings)) {
+      const target = LEGACY_GLOBALS.get(node.name) || (mathReference ? { namespace: 'Math', name: node.name } : null);
+      if (target && !isBound(scope, target.namespace)) {
+        const call = `${target.namespace}.${target.name}`;
+        replace(node, parent?.type === 'Property' && parent.shorthand ? `${node.name}: ${call}` : call);
+        references.add(`${node.start}:${node.end}`);
+      }
     }
-    if (node.type === 'Identifier' && (LEGACY_NAMESPACES.has(node.name) || LEGACY_GLOBALS.has(node.name))
+    if (node.type === 'Identifier' && (Object.hasOwn(LEGACY_APIS, node.name) || LEGACY_GLOBALS.has(node.name) || mathReference)
       && !isBound(scope, node.name) && isReference(node, parent, bindings)) legacyReferences.push(node);
     children(node).forEach(child => visit(child, node, dynamic));
   };
@@ -126,25 +186,28 @@ function apply(source, replacements) {
   return result;
 }
 
-export function migrateTokenMetadataApis(config) {
+export function migrateScriptApis(config) {
   let count = 0;
   const messages = [];
+  const variableNames = scope => [...Object.keys(scope?.state || {}), ...Object.keys(scope?.computed || {})];
+  const globalNames = variableNames(config.global);
+  let declaredNames = new Set(globalNames);
   const migrate = (source, expression, label) => {
-    if (typeof source !== 'string' || !MAY_USE_LEGACY.test(source)) return source;
+    if (typeof source !== 'string' || !mayUseLegacy(source)) return source;
     try {
       const ast = expression ? parseExpressionAt(source, 0, OPTIONS) : parse(source, OPTIONS);
       if (expression && !/^\s*;*\s*$/.test(source.slice(ast.end))) throw new Error('unexpected text after expression');
-      const result = replacementsFor(ast);
-      if (result.unresolved) messages.push(`${label}: legacy token metadata references require a manual update to Token; compatibility aliases have been removed.`);
+      const result = replacementsFor(ast, declaredNames);
+      if (result.unresolved) messages.push(`${label}: script API references require a manual update to the canonical namespaces; legacy globals have been removed.`);
       count += result.count;
       return apply(source, result.replacements);
     } catch (error) {
-      messages.push(`${label}: token metadata API could not be migrated: ${error.message}`);
+      messages.push(`${label}: script API could not be migrated: ${error.message}`);
       return source;
     }
   };
   const template = (source, label) => {
-    if (typeof source !== 'string' || !MAY_USE_LEGACY.test(source)) return source;
+    if (typeof source !== 'string' || !mayUseLegacy(source)) return source;
     const replacements = [];
     let cursor = 0;
     while (cursor < source.length) {
@@ -156,13 +219,13 @@ export function migrateTokenMetadataApis(config) {
         let end = ast.end;
         while (/\s/.test(source[end] || '')) end++;
         if (source[end] !== '}') throw new Error('unclosed interpolation');
-        const result = replacementsFor(ast);
-        if (result.unresolved) messages.push(`${label}: legacy token metadata references require a manual update to Token; compatibility aliases have been removed.`);
+        const result = replacementsFor(ast, declaredNames);
+        if (result.unresolved) messages.push(`${label}: script API references require a manual update to the canonical namespaces; legacy globals have been removed.`);
         replacements.push(...result.replacements);
         count += result.count;
         cursor = end + 1;
       } catch (error) {
-        messages.push(`${label}: token metadata interpolation could not be migrated: ${error.message}`);
+        messages.push(`${label}: script interpolation could not be migrated: ${error.message}`);
       }
     }
     return apply(source, replacements);
@@ -188,6 +251,7 @@ export function migrateTokenMetadataApis(config) {
   });
   computed(config.global, 'Global');
   for (const [index, page] of (config.pages || []).entries()) {
+    declaredNames = new Set([...globalNames, ...variableNames(page)]);
     const label = page.label || page.id || `Page ${index + 1}`;
     computed(page, label);
     layout(page.layout, label);
@@ -196,6 +260,6 @@ export function migrateTokenMetadataApis(config) {
       commands(hook, 'commands', `${label} event ${hook.id}`);
     }
   }
-  if (count) messages.unshift(`${count} token metadata API reference${count === 1 ? '' : 's'} migrated to Token.`);
+  if (count) messages.unshift(`${count} script API reference${count === 1 ? '' : 's'} migrated to canonical namespaces.`);
   return { migrated: count > 0, messages };
 }

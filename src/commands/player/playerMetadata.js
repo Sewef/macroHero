@@ -18,7 +18,7 @@ export function onMetadataChange(metadataKey) {
  * Get all player metadata
  * @returns {Promise<Object>} Full metadata object
  */
-export async function getAllPlayerMetadata() {
+export async function getMetadata() {
   return await OBR.player.getMetadata();
 }
 
@@ -27,7 +27,7 @@ export async function getAllPlayerMetadata() {
  * @param {string} key - The metadata key (e.g., "com.sewef.macrohero/metadata")
  * @returns {Promise<any>} The metadata value
  */
-export async function getPlayerMetadata(key) {
+export async function getMetadataValue(key) {
   const metadata = await OBR.player.getMetadata();
   return metadata[key];
 }
@@ -38,7 +38,7 @@ export async function getPlayerMetadata(key) {
  * @param {any} value - The value to set
  * @returns {Promise<void>}
  */
-export async function setPlayerMetadata(key, value) {
+export async function setMetadataValue(key, value) {
   await OBR.player.setMetadata({ [key]: value });
 }
 
@@ -47,7 +47,7 @@ export async function setPlayerMetadata(key, value) {
  * @param {Object} updates - Object with key-value pairs to update
  * @returns {Promise<void>}
  */
-export async function updatePlayerMetadata(updates) {
+export async function updateMetadata(updates) {
   await OBR.player.setMetadata(updates);
 }
 
@@ -57,13 +57,13 @@ export async function updatePlayerMetadata(updates) {
  * @param {Object} value - Object to merge (for nested updates)
  * @returns {Promise<void>}
  */
-export async function mergePlayerMetadata(key, value) {
-  const current = await getPlayerMetadata(key);
+export async function mergeMetadataValue(key, value) {
+  const current = await getMetadataValue(key);
   const merged = {
     ...current,
     ...value
   };
-  await setPlayerMetadata(key, merged);
+  await setMetadataValue(key, merged);
 }
 
 /**
@@ -71,7 +71,7 @@ export async function mergePlayerMetadata(key, value) {
  * @param {string} key - The metadata key to delete
  * @returns {Promise<void>}
  */
-export async function deletePlayerMetadata(key) {
+export async function deleteMetadataValue(key) {
   await OBR.player.setMetadata({ [key]: undefined });
 }
 
@@ -79,7 +79,7 @@ export async function deletePlayerMetadata(key) {
  * Get player ID
  * @returns {Promise<string>} Player ID
  */
-export async function getPlayerId() {
+export async function getId() {
   return await OBR.player.getId();
 }
 
@@ -87,7 +87,7 @@ export async function getPlayerId() {
  * Get player name
  * @returns {Promise<string>} Player name
  */
-export async function getPlayerName() {
+export async function getName() {
   return await OBR.player.getName();
 }
 
@@ -95,7 +95,7 @@ export async function getPlayerName() {
  * Get player role (GM or PLAYER)
  * @returns {Promise<string>} Player role
  */
-export async function getPlayerRole() {
+export async function getRole() {
   return await OBR.player.getRole();
 }
 
@@ -104,7 +104,7 @@ export async function getPlayerRole() {
  * @param {string} permission - Permission to check
  * @returns {Promise<boolean>} Whether player has permission
  */
-export async function hasPlayerPermission(permission) {
+export async function hasPermission(permission) {
   return await OBR.player.hasPermission(permission);
 }
 

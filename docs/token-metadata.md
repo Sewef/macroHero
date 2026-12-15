@@ -1,5 +1,8 @@
 # Token metadata
 
+For `Player`, `Scene`, `Room`, token attachments and `Math`, see
+[Script namespaces](script-namespaces.md).
+
 Scripts access token metadata through the existing `Token` namespace. Reads and
 writes are asynchronous; `Token.onMetadataChange` returns a synchronous observer
 descriptor for a page event's Watch field.

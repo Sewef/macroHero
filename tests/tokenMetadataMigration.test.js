@@ -35,7 +35,7 @@ test('metadata API migration covers computed values, nested UI commands and even
   assert.deepEqual(button.onrightclick, ['await Token.deleteMetadataValue(Page.token, "stats");']);
   assert.deepEqual(button.onupdate, ['await Token.updateMetadata(Page.token, { stats: {} });']);
   assert.equal(config._migration.migrated, true);
-  assert.ok(config._migration.messages.some(message => message.includes('token metadata API')));
+  assert.ok(config._migration.messages.some(message => message.includes('script API')));
   assert.equal(raw.pages[0].computed.metadata, 'await tokenMetadata.getTokenMetadata(Page.token)');
 });
 
@@ -105,7 +105,7 @@ test('migration reports dynamic legacy calls and invalid JavaScript without alte
   assert.equal(config.pages[0].computed.broken, 'tokenMetadata.getTokenMetadata(');
   assert.deepEqual(config.pages[0].layout[0].onclick, ['const api = tokenMetadata;', 'api[Page.method](Page.token);']);
   assert.ok(config._migration.messages.some(message => message.includes('could not be migrated')));
-  assert.ok(config._migration.messages.some(message => message.includes('require a manual update to Token')));
+  assert.ok(config._migration.messages.some(message => message.includes('require a manual update')));
 });
 
 test('metadata migration is automatic for v2 imports and idempotent for v3 reloads and exports', () => {

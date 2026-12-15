@@ -18,7 +18,7 @@ export function onMetadataChange(metadataKey) {
  * Get all scene metadata
  * @returns {Promise<Object>} Full metadata object
  */
-export async function getSceneMetadata() {
+export async function getMetadata() {
   const scene = await OBR.scene.getMetadata();
   return scene;
 }
@@ -28,7 +28,7 @@ export async function getSceneMetadata() {
  * @param {string} key - The metadata key
  * @returns {Promise<any>} The metadata value
  */
-export async function getSceneMetadataValue(key) {
+export async function getMetadataValue(key) {
   const metadata = await OBR.scene.getMetadata();
   return metadata[key];
 }
@@ -39,7 +39,7 @@ export async function getSceneMetadataValue(key) {
  * @param {any} value - The value to set
  * @returns {Promise<void>}
  */
-export async function setSceneMetadata(key, value) {
+export async function setMetadataValue(key, value) {
   await OBR.scene.setMetadata({ [key]: value });
 }
 
@@ -48,7 +48,7 @@ export async function setSceneMetadata(key, value) {
  * @param {Object} updates - Object with key-value pairs to update
  * @returns {Promise<void>}
  */
-export async function updateSceneMetadata(updates) {
+export async function updateMetadata(updates) {
   await OBR.scene.setMetadata(updates);
 }
 
@@ -58,13 +58,13 @@ export async function updateSceneMetadata(updates) {
  * @param {Object} value - Object to merge (for nested updates)
  * @returns {Promise<void>}
  */
-export async function mergeSceneMetadata(key, value) {
-  const current = await getSceneMetadataValue(key);
+export async function mergeMetadataValue(key, value) {
+  const current = await getMetadataValue(key);
   const merged = {
     ...current,
     ...value
   };
-  await setSceneMetadata(key, merged);
+  await setMetadataValue(key, merged);
 }
 
 /**
@@ -72,7 +72,7 @@ export async function mergeSceneMetadata(key, value) {
  * @param {string} key - The metadata key to delete
  * @returns {Promise<void>}
  */
-export async function deleteSceneMetadata(key) {
+export async function deleteMetadataValue(key) {
   await OBR.scene.setMetadata({ [key]: undefined });
 }
 
@@ -81,7 +81,7 @@ export async function deleteSceneMetadata(key) {
  * @param {Function} callback - Called when scene metadata changes
  * @returns {Function} Unsubscribe function
  */
-export function onSceneMetadataChange(callback) {
+export function subscribeMetadataChanges(callback) {
   return OBR.scene.onMetadataChange(callback);
 }
 
@@ -89,7 +89,7 @@ export function onSceneMetadataChange(callback) {
  * Get the current active scene ID
  * @returns {Promise<string>} Scene ID
  */
-export async function getSceneId() {
+export async function getId() {
   const scene = await OBR.scene.getMetadata();
   return scene?.id;
 }
@@ -98,9 +98,9 @@ export async function getSceneId() {
  * Get tokens in the current scene
  * @returns {Promise<Array>} Array of token items
  */
-export async function getSceneTokens() {
-  const items = await OBR.scene.getItems();
-  return items.filter(item => item.type === "token");
+export async function getTokens() {
+  const items = await OBR.scene.items.getItems();
+  return items.filter(item => item.type === "IMAGE" && item.layer === "CHARACTER");
 }
 
 /**
@@ -108,8 +108,8 @@ export async function getSceneTokens() {
  * @param {string} itemId - The item ID
  * @returns {Promise<Object|null>} The item or null
  */
-export async function getSceneItem(itemId) {
-  const items = await OBR.scene.getItems([itemId]);
+export async function getItem(itemId) {
+  const items = await OBR.scene.items.getItems([itemId]);
   return items[0] || null;
 }
 
@@ -119,7 +119,9 @@ export async function getSceneItem(itemId) {
  * @param {Object} updates - Properties to update
  * @returns {Promise<void>}
  */
-export async function updateSceneItem(itemId, updates) {
-  await OBR.scene.updateItems([{ id: itemId, ...updates }]);
+export async function updateItem(itemId, updates) {
+  await OBR.scene.items.updateItems([itemId], items => {
+    items.forEach(item => Object.assign(item, updates));
+  });
 }
 

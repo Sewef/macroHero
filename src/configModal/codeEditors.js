@@ -8,6 +8,7 @@ import { json, jsonParseLinter } from "@codemirror/lang-json";
 import { linter, lintGutter } from "@codemirror/lint";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { macroHeroTheme } from "./codeEditorTheme.js";
+import { scriptMath } from '../scriptMath.js';
 
 const editorViews = new WeakMap();
 let jsLintSourcePromise = null;
@@ -81,9 +82,10 @@ const SCRIPT_NAMESPACE_DOCS = {
   Announcement: "Reads and controls the room announcement.",
   Auras: "Reads and manages token auras.",
   Token: "Finds, creates, updates, and observes Owlbear Rodeo tokens.",
-  Scene: "Provides helpers and metadata events for the current Owlbear scene.",
-  Room: "Provides metadata events for the current Owlbear room.",
-  Player: "Provides metadata events for the local Owlbear player.",
+  Scene: "Reads and updates scene items, metadata and event sources.",
+  Room: "Reads and updates room metadata and event sources.",
+  Player: "Provides local player identity, permissions, metadata and event sources.",
+  Math: "Mathematics provided by mathjs. Functions and constants are available only through Math.",
 };
 
 const SCRIPT_METHOD_DOCS = {
@@ -194,6 +196,36 @@ const SCRIPT_METHOD_DOCS = {
   "Token.getMetadataProperty": "Returns one literal property from an object stored under a metadata key.",
   "Token.setMetadataProperty": "Sets one property in a metadata object, creating the object if needed.",
   "Token.getMetadataObject": "Returns the object stored under a metadata key, or null when absent.",
+  "Token.getAttachments": "Returns all scene items attached to one token.",
+  "Token.getAttachmentsByType": "Filters attachments by Owlbear item type.",
+  "Token.getAttachmentsByName": "Filters attachment names using a string or regular expression.",
+  "Token.getAttachmentsWithMetadata": "Filters attachments containing an exact metadata key.",
+  "Token.findAttachment": "Returns the first attachment with the supplied name, or null.",
+  "Token.setAttachmentVisible": "Sets one attachment's visibility.",
+  "Token.setAttachmentsVisible": "Sets visibility for several attachment IDs.",
+  "Token.getConditionMarkerAttachments": "Returns attached items carrying Condition Markers metadata.",
+  "Token.getTrackerAttachments": "Returns attached items carrying OwlTrackers metadata.",
+  "Token.getTracker": "Returns the complete named OwlTrackers entry stored on the token, or null.",
+  "Token.getTrackerValues": "Returns a dictionary of OwlTrackers names and their values.",
+  "Token.getLabel": "Returns the token's text label, falling back to its name.",
+  "Token.getAttachmentsGroupedByType": "Groups the token's attachments by Owlbear item type.",
+  "Scene.getMetadata": "Returns the complete scene metadata dictionary.",
+  "Scene.getMetadataValue": "Returns one scene metadata entry by key.",
+  "Scene.setMetadataValue": "Writes one scene metadata entry.",
+  "Scene.updateMetadata": "Merges a dictionary of scene metadata entries.",
+  "Scene.mergeMetadataValue": "Shallow-merges the properties of one scene metadata entry.",
+  "Scene.deleteMetadataValue": "Deletes one scene metadata entry.",
+  "Scene.subscribeMetadataChanges": "Subscribes to scene metadata changes and returns an unsubscribe function.",
+  "Scene.getId": "Returns the id field stored in the scene metadata, when present.",
+  "Scene.getTokens": "Returns IMAGE items on the CHARACTER layer.",
+  "Scene.getItem": "Returns a scene item by ID, or null.",
+  "Scene.updateItem": "Applies the supplied properties to one scene item.",
+  "Player.getId": "Returns the local player's identifier.",
+  "Player.getName": "Returns the local player's display name.",
+  "Player.getRole": "Returns the local player's GM or PLAYER role.",
+  "Player.hasPermission": "Checks one permission for the local player.",
+  "Math.round": "Rounds using mathjs semantics, with an optional number of decimal places.",
+  "Math.random": "Returns a random number using mathjs, optionally within the supplied bounds.",
   "Scene.getMapIdFromToken": "Returns the map identifier underneath the supplied token.",
   "Token.onMetadataChange": "Creates a hook source that watches one metadata key on one token.",
   "Scene.onMetadataChange": "Creates a hook source that watches one scene metadata key.",
@@ -310,6 +342,19 @@ const SCRIPT_NAMESPACE_SIGNATURES = {
     removeAura: ["itemId"],
   },
   Token: {
+    getAttachments: ["tokenId"],
+    getAttachmentsByType: ["tokenId", "type"],
+    getAttachmentsByName: ["tokenId", "pattern"],
+    getAttachmentsWithMetadata: ["tokenId", "metadataKey"],
+    findAttachment: ["tokenId", "attachmentName"],
+    setAttachmentVisible: ["attachmentId", "visible"],
+    setAttachmentsVisible: ["attachmentIds", "visible"],
+    getConditionMarkerAttachments: ["tokenId"],
+    getTrackerAttachments: ["tokenId"],
+    getTracker: ["tokenId", "trackerName"],
+    getTrackerValues: ["tokenId"],
+    getLabel: ["tokenId"],
+    getAttachmentsGroupedByType: ["tokenId"],
     onMetadataChange: ["tokenId", "metadataKey"],
     getMetadata: ["tokenId"],
     getMetadataValue: ["tokenId", "metadataKey"],
@@ -342,19 +387,59 @@ const SCRIPT_NAMESPACE_SIGNATURES = {
     setMetadata: ["itemIds", "metadata"],
   },
   Scene: {
+    getMetadata: [],
+    getMetadataValue: ["metadataKey"],
+    setMetadataValue: ["metadataKey", "value"],
+    updateMetadata: ["updates"],
+    mergeMetadataValue: ["metadataKey", "value"],
+    deleteMetadataValue: ["metadataKey"],
+    subscribeMetadataChanges: ["callback"],
+    getId: [],
+    getTokens: [],
+    getItem: ["itemId"],
+    updateItem: ["itemId", "updates"],
     onMetadataChange: ["metadataKey"],
     getMapIdFromToken: ["tokenId"],
   },
   Room: {
+    getMetadata: [],
+    getMetadataValue: ["metadataKey"],
+    setMetadataValue: ["metadataKey", "value"],
+    updateMetadata: ["updates"],
+    mergeMetadataValue: ["metadataKey", "value"],
+    deleteMetadataValue: ["metadataKey"],
     onMetadataChange: ["metadataKey"],
   },
   Player: {
+    getMetadata: [],
+    getMetadataValue: ["metadataKey"],
+    setMetadataValue: ["metadataKey", "value"],
+    updateMetadata: ["updates"],
+    mergeMetadataValue: ["metadataKey", "value"],
+    deleteMetadataValue: ["metadataKey"],
+    getId: [],
+    getName: [],
+    getRole: [],
+    hasPermission: ["permission"],
     onMetadataChange: ["metadataKey"],
   },
   Broadcast: {
     onMessage: ["channel"],
   },
+  Math: {
+    round: ["value", "decimals"], floor: ["value"], ceil: ["value"], fix: ["value"],
+    min: ["values"], max: ["values"], abs: ["value"], sqrt: ["value"], pow: ["value", "exponent"],
+    random: ["min", "max"], randomInt: ["min", "max"], sum: ["values"], mean: ["values"],
+  },
 };
+
+for (const namespace of ['Player', 'Room']) {
+  for (const [name, description] of Object.entries({
+    getMetadata: 'Returns the complete metadata dictionary.', getMetadataValue: 'Returns one metadata entry by key.',
+    setMetadataValue: 'Writes one metadata entry.', updateMetadata: 'Merges a dictionary of metadata entries.',
+    mergeMetadataValue: 'Shallow-merges properties into one metadata entry.', deleteMetadataValue: 'Deletes one metadata entry.',
+  })) SCRIPT_METHOD_DOCS[`${namespace}.${name}`] = description;
+}
 
 const SCRIPT_NAMESPACE_METHODS = Object.fromEntries(
   Object.entries(SCRIPT_NAMESPACE_SIGNATURES).map(([namespace, methods]) => [
@@ -362,6 +447,11 @@ const SCRIPT_NAMESPACE_METHODS = Object.fromEntries(
     Object.entries(methods).map(([label, args]) => methodCompletion(namespace, label, args)),
   ]),
 );
+
+SCRIPT_NAMESPACE_METHODS.Math.push(...Object.entries(scriptMath)
+  .filter(([name]) => !Object.hasOwn(SCRIPT_NAMESPACE_SIGNATURES.Math, name) && !name.endsWith('Dependencies') && !/^create[A-Z]/.test(name))
+  .map(([label, value]) => ({ label, type: typeof value === 'function' ? 'function' : 'constant', detail: 'mathjs',
+    info: completionInfo({ signature: `Math.${label}`, description: 'Provided by mathjs under the Math namespace.' }) })));
 
 const SCRIPT_NAMESPACE_COMPLETIONS = [
   ...Object.keys(SCRIPT_NAMESPACE_METHODS).sort().map(label => ({
@@ -640,6 +730,7 @@ function createScriptCompletionSource(variables = []) {
 }
 
 function methodCompletion(namespace, label, args) {
+  const synchronous = namespace === 'Math' || label === 'subscribeMetadataChanges';
   const isWatchMethod = [
     "onChange",
     "onMetadataChange",
@@ -655,13 +746,15 @@ function methodCompletion(namespace, label, args) {
     type: "function",
     detail: `(${args.join(", ")})`,
     info: completionInfo({
-      signature: isWatchMethod
+      signature: isWatchMethod || synchronous
         ? `${namespace}.${label}(${args.join(", ")})`
         : `await ${namespace}.${label}(${args.join(", ")})`,
       description: SCRIPT_METHOD_DOCS[`${namespace}.${label}`] || `${label} operation provided by the ${namespace} integration.`,
       parameters: args.map(arg => [arg, parameterDescription(arg)]),
       example: isWatchMethod ? watchMethodExample(namespace, label) : "",
-      note: isWatchMethod
+      note: namespace === 'Math' ? 'Uses mathjs semantics; call mathematical helpers through Math.'
+        : label === 'subscribeMetadataChanges' ? 'Returns an unsubscribe function. Call it when the subscription is no longer needed.'
+        : isWatchMethod
         ? "Use this descriptor in a page event Watch field; it does not subscribe when called from a command."
         : "Integration calls may be asynchronous; use await when you need the returned value or completion.",
     }),
@@ -722,6 +815,11 @@ function completionInfo({ signature, description, parameters = [], example = "",
 function parameterDescription(name) {
   const exact = {
     active: "Whether the feature should be active.",
+    callback: "Function called when scene metadata changes.",
+    permission: "Owlbear permission to check for the local player.",
+    decimals: "Optional number of decimal places.",
+    exponent: "Exponent applied to the supplied value.",
+    values: "Values or a collection accepted by mathjs.",
     amount: "Numeric amount to apply.",
     channel: "Exact Owlbear broadcast channel to observe.",
     color: "CSS/HTML color value.",

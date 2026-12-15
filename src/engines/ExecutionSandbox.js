@@ -9,7 +9,7 @@
  * - Security considerations baked in
  */
 
-import * as math from "mathjs";
+import { scriptMath } from "../scriptMath.js";
 import { getExpressionContext } from "../expressionHelpers.js";
 import { createDebugLogger } from "../debugMode.js";
 import { ASYNC_INTEGRATION_NAMES } from "../constants.js";
@@ -68,8 +68,7 @@ class ExecutionSandbox {
     return {
       // Integrations (GoogleSheets, OwlTrackers, etc)
       integrations,
-      // Math functions
-      math,
+      math: scriptMath,
       scopes: {
         Global: scopes.Global || resolvedVars,
         Page: scopes.Page || {},
@@ -99,8 +98,7 @@ class ExecutionSandbox {
       // Generate cache key including expression hash
       const exprHash = this._hashExpression(expression);
       const integrationKeys = Object.keys(context.integrations).sort().join(', ');
-      const mathKeys = Object.keys(context.math).sort().join(', ');
-      const cacheKey = `sync:${exprHash}:${integrationKeys}|${mathKeys}`;
+      const cacheKey = `sync:${exprHash}:${integrationKeys}`;
 
       // Check if this evaluator is cached
       let evaluator = this.functionCache.get(cacheKey);
@@ -111,7 +109,7 @@ class ExecutionSandbox {
           'context',
           `
             const { ${integrationKeys} } = context.integrations;
-            const { ${mathKeys} } = context.math;
+            const Math = context.math;
             const { Page, Global, Pages, Event } = context.scopes;
             return (${expression});
           `
@@ -154,8 +152,7 @@ class ExecutionSandbox {
       // Generate cache key including expression hash
       const exprHash = this._hashExpression(processed);
       const integrationKeys = Object.keys(context.integrations).sort().join(', ');
-      const mathKeys = Object.keys(context.math).sort().join(', ');
-      const cacheKey = `async:${exprHash}:${integrationKeys}|${mathKeys}`;
+      const cacheKey = `async:${exprHash}:${integrationKeys}`;
 
       // Check if this evaluator is cached
       let evaluator = this.functionCache.get(cacheKey);
@@ -167,7 +164,7 @@ class ExecutionSandbox {
           `
             return (async () => {
               const { ${integrationKeys} } = context.integrations;
-              const { ${mathKeys} } = context.math;
+              const Math = context.math;
               const { Page, Global, Pages, Event } = context.scopes;
               return (${processed});
             })();
@@ -199,15 +196,14 @@ class ExecutionSandbox {
 
       const fullContext = {
         integrations: context.integrations || getExpressionContext(),
-        math,
+        math: scriptMath,
         scopes: context.scopes || { Page: {}, Global: {}, Pages: {}, Event: null },
       };
 
       // Generate cache key including code hash
       const codeHash = this._hashExpression(script);
       const integrationKeys = Object.keys(fullContext.integrations).sort().join(', ');
-      const mathKeys = Object.keys(fullContext.math).sort().join(', ');
-      const cacheKey = `cmd:${codeHash}:${integrationKeys}|${mathKeys}`;
+      const cacheKey = `cmd:${codeHash}:${integrationKeys}`;
 
       // Check if this executor is cached
       let executor = this.functionCache.get(cacheKey);
@@ -220,7 +216,7 @@ class ExecutionSandbox {
           'context',
           `
             const { ${integrationKeys} } = context.integrations;
-            const { ${mathKeys} } = context.math;
+            const Math = context.math;
             const { Page, Global, Pages, Event } = context.scopes;
             return (async () => {
               ${script}

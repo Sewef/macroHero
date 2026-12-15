@@ -6,6 +6,8 @@ The Studio design surface isolates the same components and styles in Shadow DOM.
 
 Token metadata scripts use the shared `Token` namespace; see
 [Token metadata](token-metadata.md) for the API and automatic migration behavior.
+The remaining helper scopes and mathjs are documented in
+[Script namespaces](script-namespaces.md).
 
 ## Rendering and lifecycle
 

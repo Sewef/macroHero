@@ -9,38 +9,38 @@ export function onMetadataChange(metadataKey) {
   });
 }
 
-export async function getAllRoomMetadata() {
+export async function getMetadata() {
   return OBR.room.getMetadata();
 }
 
-export async function getRoomMetadata(metadataKey) {
+export async function getMetadataValue(metadataKey) {
   const metadata = await OBR.room.getMetadata();
   return metadata?.[metadataKey];
 }
 
-export async function setRoomMetadata(metadataKey, value) {
+export async function setMetadataValue(metadataKey, value) {
   await OBR.room.setMetadata({ [metadataKey]: value });
 }
 
-export async function updateRoomMetadata(updates) {
+export async function updateMetadata(updates) {
   await OBR.room.setMetadata(updates);
 }
 
-export async function mergeRoomMetadata(metadataKey, value) {
-  const current = await getRoomMetadata(metadataKey);
-  await setRoomMetadata(metadataKey, { ...(current || {}), ...(value || {}) });
+export async function mergeMetadataValue(metadataKey, value) {
+  const current = await getMetadataValue(metadataKey);
+  await setMetadataValue(metadataKey, { ...(current || {}), ...(value || {}) });
 }
 
-export async function deleteRoomMetadata(metadataKey) {
+export async function deleteMetadataValue(metadataKey) {
   await OBR.room.setMetadata({ [metadataKey]: undefined });
 }
 
 export default {
   onMetadataChange,
-  getAllRoomMetadata,
-  getRoomMetadata,
-  setRoomMetadata,
-  updateRoomMetadata,
-  mergeRoomMetadata,
-  deleteRoomMetadata,
+  getMetadata,
+  getMetadataValue,
+  setMetadataValue,
+  updateMetadata,
+  mergeMetadataValue,
+  deleteMetadataValue,
 };

@@ -16,7 +16,7 @@ const logger = createDebugLogger("tokenAttachments");
  * @param {Array} allItems - All scene items (optional, will fetch if not provided)
  * @returns {Promise<Array>} Array of attachment items
  */
-export async function getTokenAttachments(tokenId, allItems = null) {
+export async function getAttachments(tokenId, allItems = null) {
   try {
     const items = allItems || await OBR.scene.items.getItems();
     const attachments = items.filter(item => item.attachedTo === tokenId);
@@ -36,7 +36,7 @@ export async function getTokenAttachments(tokenId, allItems = null) {
  * @returns {Promise<Array>} Filtered attachments
  */
 export async function getAttachmentsByType(tokenId, type, allItems = null) {
-  const attachments = await getTokenAttachments(tokenId, allItems);
+  const attachments = await getAttachments(tokenId, allItems);
   return attachments.filter(att => att.type === type);
 }
 
@@ -48,7 +48,7 @@ export async function getAttachmentsByType(tokenId, type, allItems = null) {
  * @returns {Promise<Array>} Matching attachments
  */
 export async function getAttachmentsByName(tokenId, pattern, allItems = null) {
-  const attachments = await getTokenAttachments(tokenId, allItems);
+  const attachments = await getAttachments(tokenId, allItems);
   const regex = typeof pattern === "string" ? new RegExp(pattern, "i") : pattern;
   return attachments.filter(att => regex.test(att.name));
 }
@@ -61,7 +61,7 @@ export async function getAttachmentsByName(tokenId, pattern, allItems = null) {
  * @returns {Promise<Array>} Attachments with metadata
  */
 export async function getAttachmentsWithMetadata(tokenId, metadataKey, allItems = null) {
-  const attachments = await getTokenAttachments(tokenId, allItems);
+  const attachments = await getAttachments(tokenId, allItems);
   return attachments.filter(att => att.metadata && metadataKey in att.metadata);
 }
 
@@ -73,7 +73,7 @@ export async function getAttachmentsWithMetadata(tokenId, metadataKey, allItems 
  * @returns {Promise<Object|null>} Attachment item or null
  */
 export async function findAttachment(tokenId, attachmentName, allItems = null) {
-  const attachments = await getTokenAttachments(tokenId, allItems);
+  const attachments = await getAttachments(tokenId, allItems);
   return attachments.find(att => att.name === attachmentName) || null;
 }
 
@@ -120,7 +120,7 @@ export async function setAttachmentsVisible(attachmentIds, visible) {
  * @param {Array} allItems - All scene items (optional)
  * @returns {Promise<Array>} Array of condition marker attachments
  */
-export async function getConditionMarkers(tokenId, allItems = null) {
+export async function getConditionMarkerAttachments(tokenId, allItems = null) {
   // Use the generic getAttachmentsWithMetadata pattern for condition markers
   return getAttachmentsWithMetadata(tokenId, "com.conditions-markers/conditions", allItems);
 }
@@ -131,7 +131,7 @@ export async function getConditionMarkers(tokenId, allItems = null) {
  * @param {Array} allItems - All scene items (optional)
  * @returns {Promise<Array>} Array of tracker attachments
  */
-export async function getTrackers(tokenId, allItems = null) {
+export async function getTrackerAttachments(tokenId, allItems = null) {
   return getAttachmentsWithMetadata(tokenId, "com.owl-trackers/trackers", allItems);
 }
 
@@ -142,7 +142,7 @@ export async function getTrackers(tokenId, allItems = null) {
  * @param {Array} allItems - All scene items (optional)
  * @returns {Promise<Object|null>} Tracker object with metadata or null
  */
-export async function getTrackerValue(tokenId, trackerName, allItems = null) {
+export async function getTracker(tokenId, trackerName, allItems = null) {
   const items = allItems || await OBR.scene.items.getItems();
   const token = items.find(item => item.id === tokenId);
   
@@ -164,7 +164,7 @@ export async function getTrackerValue(tokenId, trackerName, allItems = null) {
  * @param {Array} allItems - All scene items (optional)
  * @returns {Promise<Object>} Object mapping tracker names to values
  */
-export async function getAllTrackerValues(tokenId, allItems = null) {
+export async function getTrackerValues(tokenId, allItems = null) {
   const items = allItems || await OBR.scene.items.getItems();
   const token = items.find(item => item.id === tokenId);
   
@@ -191,7 +191,7 @@ export async function getAllTrackerValues(tokenId, allItems = null) {
  * @param {Array} allItems - All scene items (optional)
  * @returns {Promise<string|null>} Token label/name or null
  */
-export async function getTokenLabel(tokenId, allItems = null) {
+export async function getLabel(tokenId, allItems = null) {
   const items = allItems || await OBR.scene.items.getItems();
   const token = items.find(item => item.id === tokenId);
   
@@ -214,7 +214,7 @@ export async function getTokenLabel(tokenId, allItems = null) {
  * @returns {Promise<Object>} Object with types as keys and arrays of attachments as values
  */
 export async function getAttachmentsGroupedByType(tokenId, allItems = null) {
-  const attachments = await getTokenAttachments(tokenId, allItems);
+  const attachments = await getAttachments(tokenId, allItems);
   const grouped = {};
   
   attachments.forEach(att => {
@@ -228,18 +228,18 @@ export async function getAttachmentsGroupedByType(tokenId, allItems = null) {
 }
 
 export default {
-  getTokenAttachments,
+  getAttachments,
   getAttachmentsByType,
   getAttachmentsByName,
   getAttachmentsWithMetadata,
   findAttachment,
   setAttachmentVisible,
   setAttachmentsVisible,
-  getConditionMarkers,
-  getTrackers,
-  getTrackerValue,
-  getAllTrackerValues,
-  getTokenLabel,
+  getConditionMarkerAttachments,
+  getTrackerAttachments,
+  getTracker,
+  getTrackerValues,
+  getLabel,
   getAttachmentsGroupedByType,
 };
 
