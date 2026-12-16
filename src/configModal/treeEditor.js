@@ -43,6 +43,7 @@ let _designDrag = null;
 let _designZoom = null;
 let _suppressBuilderClickUntil = 0;
 let _previewResizeObserver = null;
+let _closePreviewOverlay = null;
 let _latestProjectIssues = [];
 let _pageIdRenames = {};
 let _savedPageIds = new Set();
@@ -1468,7 +1469,7 @@ function _designDropTarget(preview, pageIndex, event) {
 function _openPreviewOverlay(pageIndex) {
   const page = _config.pages?.[pageIndex];
   if (!page) return;
-  document.getElementById('studioPreviewOverlay')?.remove();
+  _closePreviewOverlay?.();
   const overlay = document.createElement('div');
   overlay.id = 'studioPreviewOverlay';
   overlay.className = 'preview-overlay';
@@ -1479,17 +1480,27 @@ function _openPreviewOverlay(pageIndex) {
     </div>
   </div>`;
   document.body.appendChild(overlay);
-  const close = () => overlay.remove();
+  const frame = overlay.querySelector('.runtime-preview');
+  const previewTheme = () => ({
+    light: document.documentElement.classList.contains('light-mode'),
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--mh-accent').trim(),
+    accentHover: getComputedStyle(document.documentElement).getPropertyValue('--mh-accent-hover').trim(),
+  });
+  const themeObserver = new MutationObserver(() => frame.contentWindow.postMessage({
+    type: 'macrohero.preview.theme', theme: previewTheme(),
+  }, window.location.origin));
+  const close = () => {
+    themeObserver.disconnect();
+    overlay.remove();
+    _closePreviewOverlay = null;
+  };
+  _closePreviewOverlay = close;
   overlay.querySelector('.close-modal').onclick = close;
   overlay.onclick = event => { if (event.target === overlay) close(); };
-  const frame = overlay.querySelector('.runtime-preview');
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
   frame.addEventListener('load', () => frame.contentWindow.postMessage({
     type: 'macrohero.preview', config: deepClone(_config), pageIndex,
-    theme: {
-      light: document.documentElement.classList.contains('light-mode'),
-      accent: getComputedStyle(document.documentElement).getPropertyValue('--mh-accent').trim(),
-      accentHover: getComputedStyle(document.documentElement).getPropertyValue('--mh-accent-hover').trim(),
-    },
+    theme: previewTheme(),
   }, window.location.origin), { once: true });
   overlay.querySelector('.close-modal').focus();
 }

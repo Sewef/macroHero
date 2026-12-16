@@ -1,4 +1,4 @@
-html, body { height: 100%; overflow: hidden; }
+html, body { height: 100%; overflow: hidden; background: transparent; }
 
 body {
   width: 100%;
@@ -30,12 +30,10 @@ body {
   justify-content: space-between;
   gap: var(--spacing-md);
   min-width: 0;
-  min-height: 44px;
+  min-height: 32px;
   flex-shrink: 0;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  background: var(--mh-surface);
-  border-bottom: 1px solid var(--mh-border);
-  box-shadow: var(--shadow-md);
+  padding: 2px var(--spacing-sm);
+  background: transparent;
   position: sticky;
   top: 0;
   z-index: 10;
@@ -45,11 +43,13 @@ body {
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  color: var(--mh-text);
-  font-size: var(--font-lg);
-  font-weight: 700;
+  color: var(--mh-accent);
+  font-size: var(--font-base);
+  font-weight: 600;
+  line-height: 1.4;
   letter-spacing: 0;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mh-header-buttons {
@@ -63,14 +63,15 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--touch-height);
-  height: var(--touch-height);
-  min-width: var(--touch-height);
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
   padding: 0;
-  color: var(--mh-text-secondary);
-  background: var(--mh-panel);
-  border: 1px solid var(--mh-border);
-  border-radius: var(--radius-md);
+  color: var(--mh-accent);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   font-family: inherit;
   font-size: var(--font-base);
   line-height: 1;
@@ -79,9 +80,9 @@ body {
 }
 
 .mh-config-btn:hover {
-  color: var(--mh-text);
-  background: var(--mh-panel-hover);
-  border-color: var(--mh-border-light);
+  color: var(--mh-accent-hover);
+  background: var(--mh-accent-bg);
+  border-color: color-mix(in srgb, var(--mh-accent) 35%, transparent);
 }
 
 .mh-pagebar {
@@ -91,23 +92,24 @@ body {
   align-items: center;
   gap: var(--spacing-xs);
   min-width: 0;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  background: var(--mh-surface);
-  border-bottom: 1px solid var(--mh-border);
+  min-height: 30px;
+  padding: 2px var(--spacing-sm);
+  background: transparent;
+  border-bottom: 1px solid color-mix(in srgb, var(--mh-accent) 25%, transparent);
 }
 
 .mh-pagebar button {
   flex: 0 0 auto;
   max-width: min(180px, 62vw);
   position: relative;
-  min-height: var(--touch-height);
+  min-height: 24px;
   margin: 0;
-  padding: 0 var(--spacing-md);
+  padding: 0 var(--spacing-sm);
   overflow: hidden;
   color: var(--mh-text-secondary);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   font-family: inherit;
   font-size: var(--font-sm);
   font-weight: 600;
@@ -118,14 +120,14 @@ body {
 }
 
 .mh-pagebar button:hover {
-  color: var(--mh-text);
-  background: var(--mh-panel-hover);
-  border-color: var(--mh-border);
+  color: var(--mh-accent-hover);
+  background: var(--mh-accent-bg);
+  border-color: transparent;
 }
 
 .mh-pagebar button.active {
-  color: var(--mh-text);
-  background: color-mix(in srgb, var(--mh-accent) 10%, transparent);
+  color: var(--mh-accent);
+  background: var(--mh-accent-bg);
   font-weight: 700;
   border-color: transparent;
 }
@@ -133,10 +135,10 @@ body {
 .mh-pagebar button.active::after {
   content: '';
   position: absolute;
-  bottom: 1px;
-  left: 12px;
-  right: 12px;
-  height: 3px;
+  bottom: 0;
+  left: 8px;
+  right: 8px;
+  height: 2px;
   border-radius: 2px;
   background: var(--mh-accent);
 }
@@ -252,7 +254,6 @@ body {
 /* Small windows keep their text and controls at readable sizes. */
 @media (max-width: 420px) {
   .mh-header { gap: var(--spacing-sm); }
-  .mh-title { font-size: var(--font-md); }
   .mh-content { padding: var(--spacing-sm); }
 }
 

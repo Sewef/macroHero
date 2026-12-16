@@ -1205,9 +1205,10 @@ body {
   flex: 1;
   overflow: auto;
   padding: 24px;
-  background: #20242c;
+  background: var(--mh-bg);
 }
-.runtime-preview { display: block; width: var(--preview-width); height: var(--preview-height); border: 0; background: var(--mh-bg); }
+/* Match the transparent runtime canvas; native controls keep the theme inside. */
+.runtime-preview { display: block; width: var(--preview-width); height: var(--preview-height); border: 0; background: var(--mh-bg); color-scheme: normal; }
 .variable-list {
   display: flex;
   flex-direction: column;

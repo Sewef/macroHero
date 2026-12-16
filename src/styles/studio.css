@@ -94,7 +94,7 @@
 .design-icon-button.danger:hover:not(:disabled) { color: var(--mh-error); }
 .design-surface { overflow-x: auto; padding: 16px; background-color: var(--mh-bg); background-image: linear-gradient(color-mix(in srgb, var(--mh-border) 48%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--mh-border) 48%, transparent) 1px, transparent 1px); background-size: 24px 24px; }
 .design-surface .preview-fit-stage { width: min(100%, var(--preview-width)); margin: 0 auto; overflow: visible; }
-.design-surface .live-preview-surface { padding: 0; background: var(--mh-surface); border-radius: 2px; box-shadow: var(--shadow-lg); }
+.design-surface .live-preview-surface { padding: 0; background: var(--mh-bg); border-radius: 2px; box-shadow: var(--shadow-lg); }
 .design-empty-page { padding: 8px; color: var(--mh-text-label); font-size: var(--font-xs); }
 .design-surface.design-drop-target { outline: 2px dashed var(--mh-cyan); outline-offset: -3px; }
 .design-drop-indicator { position: fixed; z-index: 30; pointer-events: none; background: var(--mh-cyan); border-radius: 2px; box-shadow: 0 0 0 1px var(--mh-surface); }

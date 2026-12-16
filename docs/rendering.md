@@ -75,6 +75,11 @@ from `src/styles`. Both entry points import `foundation.css`: the same theme,
 scrollbars, native fields, labels, actions, focus and disabled states. Studio uses
 the canonical `--mh-*` palette and `light-mode` class, including its code editors.
 `ui/theme.js` applies Owlbear accents consistently and clears stale custom colors.
+The runtime canvas keeps `color-scheme: normal` for iframe transparency; native
+controls use `--mh-color-scheme` on the body and on the Studio design host.
+The expanded preview iframe also uses the normal canvas scheme. Both previews
+share their backdrop color and follow Studio theme changes without remounting
+runtime components or reevaluating computed values.
 Only configuration-dependent values (colors, columns, sizes) remain as CSS custom
 properties in templates; tooltip positions depend on the viewport.
 

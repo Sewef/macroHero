@@ -9,20 +9,23 @@
   -moz-osx-font-smoothing: grayscale;
 
   color: var(--mh-text);
-  color-scheme: dark;
+  /* Keep the canvas in the default scheme. Automatic dark mode can make a
+     transparent iframe opaque when its host uses the default canvas scheme. */
+  color-scheme: normal;
+  --mh-color-scheme: dark;
 
-  --mh-bg: rgba(10, 12, 16, 0.86);
-  --mh-surface: rgba(18, 21, 27, 0.94);
-  --mh-panel: rgba(255, 255, 255, 0.045);
-  --mh-panel-hover: rgba(255, 255, 255, 0.075);
-  --mh-control: rgba(7, 9, 13, 0.58);
-  --mh-border: rgba(155, 170, 190, 0.26);
-  --mh-border-light: rgba(185, 198, 216, 0.42);
+  --mh-bg: rgba(34, 38, 57, 0.96);
+  --mh-surface: rgba(46, 44, 66, 0.96);
+  --mh-panel: rgba(187, 153, 255, 0.065);
+  --mh-panel-hover: rgba(187, 153, 255, 0.12);
+  --mh-control: rgba(24, 21, 38, 0.32);
+  --mh-border: rgba(187, 153, 255, 0.24);
+  --mh-border-light: rgba(187, 153, 255, 0.42);
   --mh-text: #f4f5f7;
-  --mh-text-secondary: #b9c0cc;
-  --mh-text-label: #8f9aab;
-  --mh-accent: #c8adff;
-  --mh-accent-hover: #d7c4ff;
+  --mh-text-secondary: #cbc6df;
+  --mh-text-label: #aaa3c1;
+  --mh-accent: #bb99ff;
+  --mh-accent-hover: #d4bbff;
   --mh-accent-bg: color-mix(in srgb, var(--mh-accent) 14%, transparent);
   --mh-error: #ff7373;
   --mh-success: #5edb8a;
@@ -47,17 +50,19 @@
 }
 
 :root.light-mode {
-  color-scheme: light;
-  --mh-bg: rgba(245, 247, 250, 0.96);
+  --mh-color-scheme: light;
+  --mh-bg: rgba(246, 243, 251, 0.96);
   --mh-surface: rgba(255, 255, 255, 0.96);
-  --mh-panel: rgba(20, 30, 45, 0.045);
-  --mh-panel-hover: rgba(20, 30, 45, 0.08);
-  --mh-control: rgba(255, 255, 255, 0.9);
-  --mh-border: rgba(80, 95, 120, 0.24);
-  --mh-border-light: rgba(80, 95, 120, 0.42);
+  --mh-panel: rgba(117, 68, 192, 0.045);
+  --mh-panel-hover: rgba(117, 68, 192, 0.09);
+  --mh-control: rgba(255, 255, 255, 0.65);
+  --mh-border: rgba(99, 72, 140, 0.24);
+  --mh-border-light: rgba(99, 72, 140, 0.42);
   --mh-text: #18202d;
-  --mh-text-secondary: #4b5565;
-  --mh-text-label: #6f7a8b;
+  --mh-text-secondary: #594e6d;
+  --mh-text-label: #706583;
+  --mh-accent: #7544c0;
+  --mh-accent-hover: #5b2ca0;
   --shadow-md: 0 1px 8px rgba(20, 30, 45, 0.1);
   --shadow-lg: 0 8px 24px rgba(20, 30, 45, 0.14);
 }

@@ -6,7 +6,7 @@ import { deepClone } from '../utils.js';
 import runtimeStyles from '../style.css?inline';
 
 const designStyles = `
-  :host { display: block; width: 100%; color: var(--mh-text); }
+  :host { display: block; width: 100%; color: var(--mh-text); color-scheme: var(--mh-color-scheme); }
   .design-content { height: auto; min-height: var(--design-height); overflow: visible; }
   [data-preview-path] { cursor: pointer; }
   [data-preview-path]:hover { outline: 1px solid var(--mh-accent); outline-offset: 1px; }

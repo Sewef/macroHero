@@ -35,7 +35,10 @@ function sheetTitle() { return sessionTitle ?? (config.global?.title || 'Macro H
 
 function renderSheetTitle() {
   const title = document.querySelector('.mh-title');
-  if (title) title.textContent = sheetTitle();
+  if (title) {
+    title.textContent = sheetTitle();
+    title.title = sheetTitle();
+  }
 }
 
 function requirePage(pageId) {

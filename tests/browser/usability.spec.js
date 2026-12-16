@@ -42,6 +42,41 @@ test('settings opens the Studio in an Owlbear fullscreen modal', async ({ page }
   expect(options).toEqual({ id: 'macrohero.config', url: '/configModal.html', fullScreen: true });
 });
 
+test('runtime iframe stays transparent with dark browser preferences and Owlbear themes', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 320, height: 400 });
+  await page.addInitScript(raw => {
+    localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw));
+  }, project);
+  // Model Owlbear's cross-origin embedding without assigning a CSS color-scheme
+  // to the host. Its visual theme and the browser preference are independent.
+  const hostUrl = 'http://localhost:4174/runtime-host';
+  await page.context().grantPermissions(['local-network-access'], { origin: new URL(hostUrl).origin });
+  await page.route(hostUrl, route => route.fulfill({ contentType: 'text/html', body: `<style>
+    html { background: linear-gradient(90deg, #397d54 50%, #bd486b 50%); }
+    body { margin: 0; }
+    iframe { display: block; width: 320px; height: 400px; border: 0; }
+  </style><iframe src="http://127.0.0.1:4174/"></iframe>` }));
+  await page.goto(hostUrl);
+  const frame = page.frames().find(candidate => candidate.parentFrame());
+  await expect(frame.locator('.mh-title')).toHaveText(project.global.title);
+  await expect(frame.locator('#loadingOverlay')).toBeHidden();
+  const clip = { x: 8, y: 380, width: 300, height: 1 };
+  for (const browser of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: browser });
+    for (const mode of ['DARK', 'LIGHT']) {
+      await frame.evaluate(async mode => (await import('/src/ui/theme.js')).applyTheme({ mode }), mode);
+      await expect(frame.locator('body')).toHaveCSS('color-scheme', mode.toLowerCase());
+      // Computed backgrounds alone miss the opaque canvas drawn by the browser.
+      const visible = await page.screenshot({ clip });
+      await page.locator('iframe').evaluate(element => { element.style.visibility = 'hidden'; });
+      const backdrop = await page.screenshot({ clip });
+      await page.locator('iframe').evaluate(element => { element.style.visibility = 'visible'; });
+      expect(visible.equals(backdrop), `${mode} runtime with ${browser} browser preference should reveal the backdrop`).toBe(true);
+    }
+  }
+});
+
 test('scrollbars follow the theme in the workspace and Studio', async ({ page }) => {
   const raw = structuredClone(project);
   raw.pages[0].layout = Array.from({ length: 40 }, (_, index) => ({ type: 'text', text: `Line ${index}` }));
@@ -531,6 +566,46 @@ test('expanded studio preview uses runtime components and computed values withou
   expect(await page.evaluate(async () => (await import('/src/persistence.js')).readRuntimeState('test-room'))).toEqual({});
 });
 
+test('expanded preview keeps the dark canvas transparent and follows Studio theme changes', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  const raw = structuredClone(project);
+  raw.pages[0].layout = [{ type: 'counter', label: 'Count', var: 'count' }];
+  await page.addInitScript(raw => localStorage.setItem('com.sewef.macrohero/fullConfig/test-room', JSON.stringify(raw)), raw);
+  await page.goto('/configModal.html');
+  await expect(page.locator('#pagePreview .runtime-design-host')).toBeVisible();
+  await page.locator('[data-action="expandPreview"]').click();
+  const iframe = page.locator('iframe[title="Runtime preview"]');
+  const preview = page.frameLocator('iframe[title="Runtime preview"]');
+  const input = preview.getByRole('spinbutton', { name: 'Count' });
+  await expect(input).toHaveValue('0');
+  const originalInput = await input.elementHandle();
+  await expect(iframe).toHaveCSS('color-scheme', 'normal');
+  for (const mode of ['DARK', 'LIGHT', 'DARK']) {
+    await page.evaluate(async mode => (await import('/src/ui/theme.js')).applyTheme({ mode }), mode);
+    await expect(input).toHaveCSS('color-scheme', mode.toLowerCase());
+    const background = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--mh-bg').trim());
+    await expect(page.locator('.preview-overlay-canvas')).toHaveCSS('background-color', background);
+    await expect(page.locator('#pagePreview .live-preview-surface')).toHaveCSS('background-color', background);
+    await expect(iframe).toHaveCSS('background-color', background);
+    const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--mh-accent').trim());
+    await expect(preview.locator('html')).toHaveCSS('--mh-accent', accent);
+    // Reveal the Studio canvas directly to catch browser-painted white backgrounds.
+    await iframe.evaluate(element => { element.style.background = 'transparent'; });
+    const rect = await iframe.boundingBox();
+    const clip = { x: rect.x + 10, y: rect.y + rect.height - 12, width: rect.width - 20, height: 1 };
+    const visible = await page.screenshot({ clip });
+    await iframe.evaluate(element => { element.style.visibility = 'hidden'; });
+    const backdrop = await page.screenshot({ clip });
+    expect(visible.equals(backdrop), `${mode} preview must reveal the Studio backdrop`).toBe(true);
+    await iframe.evaluate(element => { element.style.removeProperty('visibility'); element.style.removeProperty('background'); });
+    expect(await originalInput.evaluate(element => element.isConnected)).toBe(true);
+  }
+  await originalInput.dispose();
+  await page.getByRole('button', { name: 'Close preview', exact: true }).click();
+  await expect(iframe).toHaveCount(0);
+});
+
 test('studio locates nested selections and exposes their parent path', async ({ page }) => {
   const raw = structuredClone(project);
   raw.pages[0].layout = [{ type: 'stack', label: 'Outer', children: [
@@ -766,7 +841,7 @@ test('studio design controls use the same styles as runtime controls', async ({ 
     element.getAnimations().forEach(animation => animation.finish());
     const style = getComputedStyle(element);
     return { color: style.color, background: style.backgroundColor, fontSize: style.fontSize,
-      borderRadius: style.borderRadius, borderColor: style.borderColor };
+      borderRadius: style.borderRadius, borderColor: style.borderColor, colorScheme: style.colorScheme };
   });
   const runtimeCounter = await styles('.mh-counter-controls');
   const runtimeButton = await styles('.mh-layout-button');
@@ -774,6 +849,7 @@ test('studio design controls use the same styles as runtime controls', async ({ 
     '.mh-layout-input', '.mh-layout-checkbox', '.mh-layout-toggle', '.mh-layout-dropdown',
     '.mh-layout-value', '.mh-layout-title', '.mh-layout-text', '.mh-layout-divider',
     '.mh-layout-matrix', '.mh-layout-row', '.mh-layout-stack',
+    '.mh-input-field', '.mh-counter-input', '.mh-dropdown-select', '.mh-checkbox-field',
   ];
   const runtimeComponents = await Promise.all(componentSelectors.map(styles));
   await page.evaluate(() => document.documentElement.classList.add('light-mode'));
@@ -833,6 +909,10 @@ test('switching Studio pages and workspaces disposes design theme observers', as
   }, raw);
   await page.goto('/configModal.html');
   await expect(page.locator('#pagePreview .runtime-design-host')).toBeVisible();
+  expect(await page.evaluate(() => window.designObservers)).toBe(1);
+  await page.locator('[data-action="expandPreview"]').click();
+  expect(await page.evaluate(() => window.designObservers)).toBe(2);
+  await page.getByRole('button', { name: 'Close preview', exact: true }).click();
   expect(await page.evaluate(() => window.designObservers)).toBe(1);
   await page.getByRole('button', { name: 'Open page Second' }).click();
   await expect(page.locator('#pageLabelInput')).toHaveValue('Second');

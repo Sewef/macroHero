@@ -9,14 +9,25 @@ for (const type of ['click', 'contextmenu', 'keydown', 'input', 'change', 'submi
   }, true);
 }
 
+function applyPreviewTheme(theme) {
+  document.documentElement.classList.toggle('light-mode', Boolean(theme?.light));
+  for (const [name, value] of [['--mh-accent', theme?.accent], ['--mh-accent-hover', theme?.accentHover]]) {
+    if (value) document.documentElement.style.setProperty(name, value);
+    else document.documentElement.style.removeProperty(name);
+  }
+}
+
 window.addEventListener('message', async event => {
-  if (event.source !== window.parent || event.origin !== window.location.origin || event.data?.type !== 'macrohero.preview') return;
+  if (event.source !== window.parent || event.origin !== window.location.origin) return;
+  if (event.data?.type === 'macrohero.preview.theme') {
+    applyPreviewTheme(event.data.theme);
+    return;
+  }
+  if (event.data?.type !== 'macrohero.preview') return;
   const config = normalizeConfig(event.data.config);
   const index = event.data.pageIndex;
   if (!config.pages[index]) return;
-  document.documentElement.classList.toggle('light-mode', Boolean(event.data.theme?.light));
-  if (event.data.theme?.accent) document.documentElement.style.setProperty('--mh-accent', event.data.theme.accent);
-  if (event.data.theme?.accentHover) document.documentElement.style.setProperty('--mh-accent-hover', event.data.theme.accentHover);
+  applyPreviewTheme(event.data.theme);
   const globals = await resolveVariables(config.global, {}, null, null, { scope: 'global' });
   initUI(config, { initialPage: index });
   setGlobalVariables(globals);
